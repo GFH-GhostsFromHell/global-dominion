@@ -5,6 +5,8 @@ signal updated
 signal formation_selected(id: int)
 
 var game
+var objective_buttons: Dictionary = {}
+var objective_labels: Dictionary = {}
 var economy: Label
 var market_quote: Label
 var market_status: Label
@@ -68,6 +70,16 @@ func setup(campaign):
 		if game.offer_trade_agreement(trade_partner()):
 			updated.emit()
 		refresh())
+	var goals = add_tab(tabs, "Objectives")
+	var intro = paragraph(goals)
+	intro.text = "Build a stronger nation. Complete these optional milestones to earn funds for further development."
+	for objective in game.OBJECTIVES:
+		var id = str(objective.id)
+		objective_labels[id] = paragraph(goals)
+		objective_buttons[id] = action(goals, "Claim reward", func():
+			if game.claim_objective(id):
+				updated.emit()
+			refresh())
 	var technology = add_tab(tabs, "Research")
 	research_summary = paragraph(technology)
 	for branch in game.RESEARCH:
@@ -188,6 +200,13 @@ func transact(buying: bool):
 
 func refresh():
 	refresh_partners()
+	for objective in game.OBJECTIVES:
+		var id = str(objective.id)
+		var progress = game.objective_progress(id)
+		var claimed = id in game.claimed_objectives
+		objective_labels[id].text = "%s  ·  %d/%d\n%s" % [objective.title, mini(progress,int(objective.target)),objective.target,objective.description]
+		objective_buttons[id].text = "Completed" if claimed else "Claim %d credits" % objective.reward
+		objective_buttons[id].disabled = claimed or progress < int(objective.target) or game.ended
 	production.sector = selected_sector
 	production.refresh()
 	if game.scenario.is_empty():

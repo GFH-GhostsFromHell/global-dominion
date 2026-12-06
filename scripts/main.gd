@@ -47,6 +47,10 @@ var viewing_base = false
 var selected_plot = -1
 var plot_status: Label
 var plot_build: Button
+var region_summary: Label
+var plot_repair: Button
+var resources_label: Label
+var map_mode: OptionButton
 func button(parent, title: String, action: Callable):
 	var b = Button.new()
 	b.text = title
@@ -103,13 +107,23 @@ func _ready():
 	headline.add_theme_font_size_override("font_size",21)
 	headline.add_theme_color_override("font_color",Color("e9d3a0"))
 	root.add_child(headline)
+	resources_label = Label.new()
+	resources_label.add_theme_color_override("font_color",Color("b6d9c7"))
+	root.add_child(resources_label)
 	var top = HFlowContainer.new()
 	root.add_child(top)
 	button(top,"My nation",func(): map.focus_home())
 	button(top,"World",func(): map.focus_world())
 	button(top,"+",func(): map.zoom_at(map.size/2,1.3))
 	button(top,"−",func(): map.zoom_at(map.size/2,1.0/1.3))
-	button(top,"Terrain / ownership",func(): map.political = not map.political; map.queue_redraw())
+	map_mode = OptionButton.new()
+	for mode in ["Political","Terrain","Industry","Military"]:
+		map_mode.add_item(mode)
+	top.add_child(map_mode)
+	map_mode.item_selected.connect(func(index):
+		map.display_mode = index
+		map.political = index != 1
+		map.queue_redraw())
 	button(top,"Campaign",func(): campaign_panel.show_campaign())
 	button(top,"Switch nation",open_nation_picker)
 	button(top,"New campaign",func(): restart_confirmation.popup_centered(Vector2i(420, 150)))
@@ -200,6 +214,15 @@ func _ready():
 		else:
 			message.text = "Construction unavailable: choose an empty plot with sufficient resources."
 		refresh())
+	plot_repair = button(base_tools,"Repair selected facility",func():
+		var kind = str(game.city_layout(map.selected).get(selected_plot,""))
+		if not kind.is_empty() and game.repair(map.selected,kind):
+			Saves.save_campaign(game,campaign_path())
+			message.text = "Repair queued."
+		refresh())
+	region_summary = Label.new()
+	region_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	base_panel.add_child(region_summary)
 	settlement.plot_chosen.connect(func(plot):
 		selected_plot = plot
 		refresh())
@@ -265,7 +288,7 @@ func _ready():
 				get_tree().quit())
 	download_button.hide()
 	update_service.status_changed.connect(func(status, url):
-		update_label.text = status
+		update_label.text = "v" + Updates.VERSION + " · " + status
 		download_button.visible = not url.is_empty()
 		download_button.disabled = update_service.downloading or update_service.busy
 		download_button.text = "Download update" if update_service.installer_path.is_empty() else "Install update and restart")
@@ -436,6 +459,8 @@ func refresh():
 		speed_picker.select(speed_index)
 	turn_label.text = "Campaign completed" if game.ended else ("Paused · step or choose speed" if game.play_speed == 0 else "Next day in %ds" % game.play_remaining())
 	headline.text = "%s   |   DAY %d   |   CREDITS %d" % [game.world.nations[game.nation].n.to_upper(),game.day,game.credits]
+	var report = game.economy_report()
+	resources_label.text = "FOOD %d (%+d)    FUEL %d (%+d)    MATERIALS %d (%+d)    POWER %d/%d" % [game.stockpiles.Food,report.output.Food-report.use.Food,game.stockpiles.Fuel,report.output.Fuel-report.use.Fuel,game.stockpiles.Materials,report.output.Materials-report.use.Materials,report.demand,report.power]
 	var s = map.selected
 	var name = "Select territory"
 	var status = ""
@@ -488,6 +513,10 @@ func refresh():
 		var layout = game.city_layout(s)
 		plot_status.text = "Choose a numbered plot" if selected_plot < 0 else "Plot %02d · %s" % [selected_plot+1, layout.get(selected_plot,"Empty")]
 		plot_build.disabled = selected_plot < 0 or layout.has(selected_plot) or not game.owns(s) or game.ended or game.credits < 15 or game.stockpiles.Materials < 2
+		var chosen_kind = str(layout.get(selected_plot,""))
+		plot_repair.disabled = chosen_kind.is_empty() or not game.owns(s) or game.ended or game.condition(s,chosen_kind) >= 100 or game.credits < 8
+		var region = game.regional_summary(s)
+		region_summary.text = "" if region.is_empty() else "REGION  ·  %d facilities  |  %d damaged types  |  %d projects  |  %d formations  |  %.1f road levels  |  %.1f power" % [region.facilities,region.damaged,region.queued,region.formations,region.roads,region.power]
 		build_button.disabled = true
 		settlement.refresh(game.buildings.get(str(s), {}), formations, game.damage.get(str(s),{}), layout, selected_plot)
 func toggle_base(show_base: bool):

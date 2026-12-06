@@ -16,6 +16,7 @@ var dragged: bool = false
 var touch_points: Dictionary = {}
 var pinch: bool = false
 var political: bool = true
+var display_mode: int = 0
 var replay_index = -1
 var compare_replay = false
 var label_font = ThemeDB.fallback_font
@@ -92,6 +93,17 @@ func _draw():
 			color = Color(0.28,0.72,0.47,0.48)
 		if control != original:
 			color = color.lerp(Color(0.92,0.53,0.21,0.68), 0.5)
+		if display_mode == 2 and replay_index < 0:
+			var site = game.buildings.get(str(i),{})
+			var level = 0.0
+			for kind in ["Factory","Gold mine","Oil refinery","Power station","Farm"]:
+				level += game.output_level(i,kind) if site.has(kind) else 0.0
+			color = Color("253e40").lerp(Color("e2bb61"),minf(level/10.0,1.0))
+			color.a = 0.72
+		if display_mode == 3 and replay_index < 0:
+			color = Color(0.19,0.29,0.32,0.45) if control != game.nation else Color(0.24,0.63,0.43,0.55)
+			if game.wars.has(control):
+				color = Color(0.8,0.25,0.22,0.65)
 		if changed_control:
 			color = Color(0.95,0.69,0.25,0.73)
 		for poly in shapes[i]:
@@ -143,7 +155,7 @@ func _draw():
 			for i in range(level):
 				var offset = Vector2((i%3)*4-6,-18-floori(i/3.0)*5)
 				draw_rect(Rect2(p+offset,Vector2(3,4+i%2)),town_color)
-		if zoom >= 3.0:
+		if zoom >= 3.0 and display_mode != 3:
 			var slot = 0
 			for kind in ["Gold mine","Oil refinery","Farm","Factory","Power station","Road"]:
 				if not site.has(kind):
@@ -163,12 +175,42 @@ func _draw():
 				draw_order(screen(position_of(route[hop - 1])), screen(position_of(route[hop])), Color("96d4ed"))
 	if dragging and dragged and drag_unit >= 0 and game.units.has(drag_unit):
 		draw_order(screen(position_of(int(game.units[drag_unit].sector))),last,Color("e8c67d"))
+	if display_mode == 3:
+		for sector in game.rival_guard:
+			var p = screen(position_of(int(sector)))
+			if not Rect2(Vector2.ZERO,size).has_point(p):
+				continue
+			draw_rect(Rect2(p-Vector2(15,11),Vector2(30,22)),Color("713f3d"))
+			draw_string(label_font,p+Vector2(-10,5),str(game.rival_guard[sector]),HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color.WHITE)
+	var stacks: Dictionary = {}
 	for id in game.units:
-		var p = screen(position_of(int(game.units[id].sector)))
-		var rect = Rect2(p-Vector2(19,13),Vector2(38,26))
+		var sector = int(game.units[id].sector)
+		if not stacks.has(sector):
+			stacks[sector] = []
+		stacks[sector].append(id)
+	for sector in stacks:
+		var ids = stacks[sector]
+		var id = unit if unit in ids else int(ids[0])
+		var p = screen(position_of(int(sector)))
+		if not Rect2(Vector2.ZERO,size).grow(30).has_point(p):
+			continue
+		var rect = Rect2(p-Vector2(22,14),Vector2(44,28))
+		if ids.size() > 1:
+			draw_rect(Rect2(rect.position+Vector2(4,-4),rect.size),Color("758c7b"))
 		draw_rect(rect,Color("203f35"))
-		draw_rect(rect,Color("ffda89") if id == unit else Color("a4c7ac"),false,2)
-		draw_string(label_font,p+Vector2(-12,5),"× %02d" % id,HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color.WHITE)
+		draw_rect(rect,Color("ffda89") if unit in ids else Color("a4c7ac"),false,2)
+		var groups = game.units[id].get("groups",{})
+		if int(groups.get("Mobile",0)) > 0:
+			draw_rect(Rect2(p+Vector2(-15,-6),Vector2(15,12)),Color("b4cbb2"),false,1.5)
+			draw_arc(p+Vector2(-7.5,0),4.0,0,TAU,12,Color("b4cbb2"),1.2,true)
+		else:
+			draw_line(p+Vector2(-15,-5),p+Vector2(-1,5),Color("b4cbb2"),1.5,true)
+			draw_line(p+Vector2(-15,5),p+Vector2(-1,-5),Color("b4cbb2"),1.5,true)
+		draw_string(label_font,p+Vector2(3,5),str(ids.size()) if ids.size()>1 else "%02d" % id,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color.WHITE)
+	if display_mode >= 2:
+		var legend = "INDUSTRY  ·  dark: low output capacity / gold: developed" if display_mode == 2 else "MILITARY  ·  green: controlled / red: hostile / counter: formation stack"
+		draw_rect(Rect2(Vector2(8,8),Vector2(minf(size.x-16,470),28)),Color(0.05,0.1,0.13,0.9))
+		draw_string(label_font,Vector2(15,26),legend,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("f0e5ca"))
 func draw_order(a: Vector2,b: Vector2,c: Color):
 	if a.distance_to(b)<1.0:
 		return
@@ -201,8 +243,13 @@ func finish(p: Vector2):
 	elif not dragged:
 		var hit = unit_at(p) if replay_index < 0 else -1
 		if hit >= 0:
-			unit = hit
-			selected = int(game.units[hit].sector)
+			var sector = int(game.units[hit].sector)
+			var ids: Array = []
+			for id in game.units:
+				if int(game.units[id].sector) == sector:
+					ids.append(int(id))
+			unit = int(ids[(ids.find(unit)+1)%ids.size()]) if unit in ids else hit
+			selected = sector
 		else:
 			var target = sector_at(p)
 			if target >= 0:

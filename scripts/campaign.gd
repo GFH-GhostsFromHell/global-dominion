@@ -28,11 +28,13 @@ const SAVED_CAMPAIGN_FIELDS = {
 	"equipment": TYPE_DICTIONARY, "templates": TYPE_ARRAY, "replay": TYPE_ARRAY, "scenario": TYPE_DICTIONARY,
 	"ended": TYPE_BOOL, "city_plots": TYPE_DICTIONARY,
 	"play_speed": TYPE_INT, "play_progress": TYPE_FLOAT, "play_time": TYPE_FLOAT,
+	"claimed_objectives": TYPE_ARRAY,
 }
 var next_turn_at: float = 0
 var play_speed: int = 0
 var play_progress: float = 0.0
 var play_time: float = 0.0
+var claimed_objectives: Array = []
 var stockpiles: Dictionary = {"Food": 18, "Fuel": 10, "Materials": 12}
 var market_stock: Dictionary = {"Food": 60, "Fuel": 40, "Materials": 40}
 var research: Dictionary = {"Industry": 0, "Infrastructure": 0, "Economy": 0}
@@ -524,3 +526,65 @@ func damage_after_capture(sector: int):
 		if int(site[kind]) > 0:
 			damage[sid][kind] = maxi(0, condition(sector, kind) - 25)
 	record_event(sector, "Infrastructure damaged during transfer of control")
+
+# Optional campaign milestones reward actual completed development, not queued projects.
+const OBJECTIVES = [
+	{"id":"food","title":"Food security","description":"Produce at least 8 food per day.","target":8,"reward":25},
+	{"id":"power","title":"National power grid","description":"Provide 12 power capacity.","target":12,"reward":30},
+	{"id":"industry","title":"Industrial expansion","description":"Produce 9 materials per day.","target":9,"reward":40},
+	{"id":"roads","title":"Connected regions","description":"Complete 3 operational road levels.","target":3,"reward":30},
+	{"id":"army","title":"Standing army","description":"Field 4 military formations.","target":4,"reward":40},
+	{"id":"research","title":"Modernization","description":"Complete 4 research levels.","target":4,"reward":50},
+	{"id":"trade","title":"Trading nation","description":"Establish 2 trade agreements.","target":2,"reward":35},
+	{"id":"development","title":"Growing settlements","description":"Maintain 8 operational settlement levels.","target":8,"reward":40},
+]
+func objective_progress(id: String) -> int:
+	var report = economy_report()
+	match id:
+		"food": return int(report.output.Food)
+		"power": return int(report.power)
+		"industry": return int(report.output.Materials)
+		"army": return units.size()
+		"research": return int(research.Industry) + int(research.Infrastructure) + int(research.Economy)
+		"trade":
+			var count = 0
+			for partner in partners:
+				if valid_partner(int(partner)) and partners[partner].agreement:
+					count += 1
+			return count
+		"roads", "development":
+			var levels = 0.0
+			var kind = "Road" if id == "roads" else "Settlement"
+			for sid in buildings:
+				if owns(int(sid)):
+					levels += output_level(int(sid),kind)
+			return floori(levels)
+	return 0
+
+func claim_objective(id: String) -> bool:
+	if ended or id in claimed_objectives:
+		return false
+	for objective in OBJECTIVES:
+		if objective.id == id and objective_progress(id) >= int(objective.target):
+			claimed_objectives.append(id)
+			credits += int(objective.reward)
+			record_event(-1, "Objective complete: %s (+%d credits)" % [objective.title, objective.reward])
+			return true
+	return false
+
+func regional_summary(sector: int) -> Dictionary:
+	if not valid_sector(sector):
+		return {}
+	var sites: Dictionary = buildings.get(str(sector),{})
+	var result = {"facilities":0,"damaged":0,"queued":0,"roads":output_level(sector,"Road"),"power":output_level(sector,"Power station")*5.0,"formations":0}
+	for kind in sites:
+		result.facilities += int(sites[kind])
+		if condition(sector,kind) < 100:
+			result.damaged += 1
+	for job in projects:
+		if int(job.get("sector",-1)) == sector:
+			result.queued += 1
+	for formation in units.values():
+		if int(formation.sector) == sector:
+			result.formations += 1
+	return result

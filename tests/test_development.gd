@@ -41,6 +41,8 @@ func _initialize():
 	print("PASS: unified campaign project clock")
 	verify_infrastructure(data)
 	print("PASS: regional infrastructure and capture damage")
+	verify_objectives(data)
+	print("PASS: campaign objectives and regional dashboard")
 	quit()
 
 func verify_campaign_loop():
@@ -244,4 +246,26 @@ func verify_infrastructure(world: Dictionary):
 	assert(Saves.restore_campaign(loaded,path))
 	assert(loaded.city_layout(sector)[35] == "Road")
 	assert(loaded.condition(sector,"Farm") == 75)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func verify_objectives(world: Dictionary):
+	var game = Campaign.new(world,0)
+	assert(not game.claim_objective("roads"))
+	game.buildings[str(game.home)] = {"Road":3,"Power station":2,"Farm":3,"Settlement":2}
+	assert(game.objective_progress("roads") == 3)
+	var previous = game.credits
+	assert(game.claim_objective("roads"))
+	assert(game.credits == previous + 30)
+	assert(not game.claim_objective("roads"))
+	assert(game.regional_summary(game.home).facilities == 10)
+	assert(game.regional_summary(game.home).roads == 3.0)
+	game.damage_after_capture(game.home)
+	assert(game.objective_progress("roads") == 2)
+	assert(game.regional_summary(game.home).damaged == 4)
+	var path = "user://objective-%d.save" % Time.get_ticks_usec()
+	assert(Saves.save_campaign(game,path))
+	var restored = Campaign.new(world,0)
+	assert(Saves.restore_campaign(restored,path))
+	assert("roads" in restored.claimed_objectives)
+	assert(not restored.claim_objective("roads"))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

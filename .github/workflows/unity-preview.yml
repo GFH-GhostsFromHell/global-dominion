@@ -1,0 +1,149 @@
+name: Unity migration preview builds
+on:
+  push:
+    branches: [development/unity]
+    paths: ['UnityProject/**', '.github/workflows/unity-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: unity-preview-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  license:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Unity activation credentials
+        env:
+          HAS_LICENSE: ${{ secrets.UNITY_LICENSE != '' }}
+          HAS_EMAIL: ${{ secrets.UNITY_EMAIL != '' }}
+          HAS_PASSWORD: ${{ secrets.UNITY_PASSWORD != '' }}
+          HAS_SERIAL: ${{ secrets.UNITY_SERIAL != '' }}
+        run: |
+          if [[ "$HAS_EMAIL" != true || "$HAS_PASSWORD" != true ]] || [[ "$HAS_LICENSE" != true && "$HAS_SERIAL" != true ]]; then
+            echo "::error::Unity activation credentials missing. Configure GameCI Unity license credentials in repository Actions secrets."
+            exit 1
+          fi
+  tests:
+    needs: license
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: game-ci/unity-test-runner@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        with:
+          projectPath: UnityProject
+          unityVersion: 6000.0.35f1
+          testMode: editmode
+          artifactsPath: unity-test-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-regression-results
+          path: unity-test-results
+  build:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [StandaloneWindows64, Android]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        with:
+          projectPath: UnityProject
+          unityVersion: 6000.0.35f1
+          targetPlatform: ${{ matrix.target }}
+          buildName: GlobalDominion
+          buildsPath: build
+          buildMethod: GlobalDominion.Editor.BuildGame.CI
+          versioning: None
+          androidExportType: androidPackage
+      - name: Check output exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.target }}" == Android ]]; then
+            test -s build/Android/GlobalDominion.apk
+          else
+            test -s build/StandaloneWindows64/GlobalDominion.exe
+            test -d build/StandaloneWindows64/GlobalDominion_Data
+            test -s build/StandaloneWindows64/UnityPlayer.dll
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unity-${{ matrix.target }}
+          path: build/${{ matrix.target }}
+          if-no-files-found: error
+  installer:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: unity-StandaloneWindows64
+          path: build/StandaloneWindows64
+      - name: Package and smoke test preview
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup --yes --no-progress; if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" } }
+          & $iscc UnityProject/Installer/GlobalDominionUnity.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer failed" }
+          $setup = Resolve-Path dist/UnityInstaller/GlobalDominion-Unity-Preview-Setup.exe
+          $dir = Join-Path $env:RUNNER_TEMP 'gd-unity-preview'
+          $p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$dir+'"')) -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or !(Test-Path "$dir\GlobalDominion.exe")) { throw "Install failed" }
+          $log = Join-Path $env:RUNNER_TEMP 'unity-smoke.log'
+          $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('-batchmode','-nographics','-logFile',('"'+$log+'"')) -PassThru
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 60; $i++) {
+              if ($app.HasExited) { throw "Game exited before initialization" }
+              if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch 'GLOBAL_DOMINION_CAMPAIGN_READY' -Quiet)) { $ready=$true; break }
+              Start-Sleep -Seconds 1
+            }
+            if (!$ready) { throw "Game startup not verified" }
+          } finally { if (!$app.HasExited) { $app.Kill() }; if (Test-Path $log) { Get-Content $log -Tail 80 } }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unity-windows-preview-installer
+          path: dist/UnityInstaller/GlobalDominion-Unity-Preview-Setup.exe
+          if-no-files-found: error
+  preview:
+    needs: [installer, build]
+    if: github.ref == 'refs/heads/development/unity' && contains(github.event.head_commit.message, '[publish-unity-preview]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unity-windows-preview-installer
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: unity-Android
+          path: android
+      - name: Publish isolated prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp android/GlobalDominion.apk dist/GlobalDominion-Unity-Preview.apk
+          (cd dist && sha256sum *.exe *.apk > SHA256SUMS.txt)
+          gh release create "unity-preview-${GITHUB_SHA:0:8}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Global Dominion Unity preview" --notes "Experimental Unity migration build, not the finished game. Separate Windows install and Android package identity. Android debug-signed preview; device gameplay and production signing are outstanding." dist/*

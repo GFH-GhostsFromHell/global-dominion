@@ -1,7 +1,19 @@
 # Global Dominion — Unity migration candidate
 
-Unity 6000.0.35f1, URP package installed (pipeline asset still to be configured). Open this subfolder in Unity Hub with Windows and Android build support. Use Global Dominion > Create playable scene, then Play. The runtime creates the map and interface. Build menus export Windows and a separately identified Android preview. Do not replace the production Android signing identity.
+Unity 6000.0.35f1. Open UnityProject with Windows and Android support. Use Global Dominion > Create playable scene, then Play. The runtime creates the world and interface. Build scripts generate separately identified Windows and Android previews; the Windows installer bundles the executable, UnityPlayer and all game data.
 
-Implemented source: original 1,276 territories and 176 nations, polygon meshes and territory selection, pan/zoom, 3D plots with procedurally assembled buildings, construction and upgrades, connected campaign economy, trade, research, movement, basic capture and damage, AI development, JSON persistence and edit-mode tests. This is a migration candidate, not a finished or verified build. Godot main and its saves are untouched. Unity saves use a new file format; import remains outstanding.
+## Build and release
+GitHub Actions on development/unity runs a license preflight, edit-mode tests, both platform builds, Windows installer packaging and installed-app startup smoke test. A commit explicitly marked [publish-unity-preview] can publish a prerelease only after these checks pass. It cannot replace the latest Godot release. Preview Android uses the separate com.globaldominion.unitypreview debug identity; production signing must retain the original key and package. No production publication is enabled.
 
-Next acceptance gates: run Unity tests and both builds; profile meshes on Android; configure URP render pipeline and replace provisional GUI and procedural primitive assets; nation selection, diplomacy, full rival military simulation, connected transport and supply, terrain, missions, sound, updater, save migration, signed APK and installer. No public release until tests and playability are verified.
+GameCI requires Unity activation credentials in repository Actions secrets (UNITY_EMAIL, UNITY_PASSWORD and UNITY_LICENSE or UNITY_SERIAL depending on licensing). Never commit credentials. See https://game.ci/docs/github/activation/. Builds remain unverified until CI succeeds. The current build bootstrap deliberately uses built-in rendering with a retained material; URP configuration and graphical quality verification remain outstanding.
+
+## Source functionality
+Original 1,276 territories and 176 nations, polygon meshes, territory selection, pan/zoom, 3D plots, construction and upgrades, connected campaign economy, trade, research, movement, basic capture and damage, AI development, JSON persistence and edit-mode tests. Godot main remains untouched. Unity saves are separate; migration is outstanding.
+
+## Acceptance gates
+- [ ] Unity license activation, edit-mode tests, Windows and Android build.
+- [ ] Windows install/startup and Android on-device smoke test.
+- [ ] URP, professional UI, detailed original assets, Android performance.
+- [ ] Full economic, diplomatic and military simulation; cities, roads and utilities; missions and sound.
+- [ ] Save migration and stable signed APK, updater, verified in-place upgrade.
+- [ ] Cohesive long campaign playtest and release.

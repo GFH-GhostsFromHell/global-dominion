@@ -4,7 +4,7 @@ using UnityEngine;
 namespace GlobalDominion {
 public class StrategyMap {
  public GameObject Root; readonly Campaign game; readonly Dictionary<int,MeshRenderer> regions=new(); readonly List<GameObject> markers=new(); Material baseMaterial;
- public StrategyMap(Campaign campaign) { game=campaign;Root=new GameObject("Strategic world");baseMaterial=new Material(Shader.Find("Universal Render Pipeline/Unlit")??Shader.Find("Unlit/Color"));
+ public StrategyMap(Campaign campaign) { game=campaign;Root=new GameObject("Strategic world");baseMaterial=new Material(Resources.Load<Material>("WorldMaterial"));
   foreach(var s in game.World.sectors){var vertices=new List<Vector3>();var triangles=new List<int>();
    foreach(var polygon in s.polys){var points=new List<Vector2>();foreach(var p in polygon){var v=new Vector2(p[0],-p[1]);if(points.Count==0||Vector2.Distance(points[points.Count-1],v)>0.001f)points.Add(v);}if(points.Count>2&&Vector2.Distance(points[0],points[points.Count-1])<0.001f)points.RemoveAt(points.Count-1);int start=vertices.Count;foreach(var p in points)vertices.Add(new Vector3(p.x,0,p.y));foreach(int k in Triangulate(points))triangles.Add(start+k);}
    if(triangles.Count==0)continue;var go=new GameObject("Sector "+s.id);go.transform.SetParent(Root.transform);var mesh=new Mesh();mesh.SetVertices(vertices);mesh.SetTriangles(triangles,0);mesh.RecalculateNormals();go.AddComponent<MeshFilter>().sharedMesh=mesh;var mr=go.AddComponent<MeshRenderer>();mr.sharedMaterial=baseMaterial;regions[s.id]=mr;var collider=go.AddComponent<MeshCollider>();collider.sharedMesh=mesh;go.AddComponent<SectorHit>().Id=s.id;

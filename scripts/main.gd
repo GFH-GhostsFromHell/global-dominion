@@ -1,5 +1,12 @@
 extends Control
 const Campaign = preload("res://scripts/campaign.gd")
+const CampaignPanel = preload("res://scripts/campaign_panel.gd")
+var campaign_panel
+var turn_label: Label
+var tutorial_id: int
+var nation_picker: AcceptDialog
+var nation_choices: OptionButton
+var available_nations: Array
 const StrategyMap = preload("res://scripts/strategy_map.gd")
 var game
 var map
@@ -12,7 +19,6 @@ var recruit_button: Button
 var build_button: Button
 var clear_button: Button
 var repair_button: Button
-var damage_button: Button
 var event_label: Label
 const Updates = preload("res://scripts/update_service.gd")
 const Saves = preload("res://scripts/save_service.gd")
@@ -37,14 +43,20 @@ func _ready():
 	if not data is Dictionary:
 		push_error("World data could not be loaded")
 		return
-	# Canada is the fixed tutorial nation. Random matchmaking is a later feature.
-	var tutorial_id = 0
 	for n in data.nations:
 		if n.iso == "CAN":
 			tutorial_id = int(n.id)
-	game = Campaign.new(data,tutorial_id)
-	Saves.restore_campaign(game)
-	game.finish_projects(Time.get_unix_time_from_system())
+	var playable = {}
+	for sector in data.sectors:
+		playable[int(sector.nation)] = true
+	available_nations = data.nations.filter(func(n): return playable.has(int(n.id)))
+	available_nations.sort_custom(func(a, b): return str(a.n).naturalnocasecmp_to(str(b.n)) < 0)
+	var selected_nation = Saves.selected_nation(tutorial_id)
+	if not playable.has(selected_nation):
+		selected_nation = tutorial_id
+	game = Campaign.new(data, selected_nation)
+	Saves.restore_campaign(game, campaign_path())
+	game.advance_to(Time.get_unix_time_from_system())
 	var theme_custom = Theme.new()
 	theme_custom.default_font_size = 17
 	for type in ["Button","OptionButton"]:
@@ -82,7 +94,11 @@ func _ready():
 	button(top,"+",func(): map.zoom_at(map.size/2,1.3))
 	button(top,"−",func(): map.zoom_at(map.size/2,1.0/1.3))
 	button(top,"Terrain / ownership",func(): map.political = not map.political; map.queue_redraw())
-	button(top,"Resolve day (test)",func(): game.resolve(); map.queue_redraw(); refresh())
+	button(top,"Campaign",func(): campaign_panel.show_campaign())
+	button(top,"Switch nation",open_nation_picker)
+	button(top,"End day",end_day)
+	turn_label = Label.new()
+	top.add_child(turn_label)
 	var panel = PanelContainer.new()
 	map_panel = panel
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -127,14 +143,12 @@ func _ready():
 		selected_build.add_item(kind)
 	controls.add_child(selected_build)
 	selected_build.item_selected.connect(func(_index): refresh())
-	build_button = button(controls,"Build / upgrade · 15",func():
+	build_button = button(controls,"Build · 15 credits + 2 materials",func():
 		if game.build(map.selected,selected_build.get_item_text(selected_build.selected)):
+			Saves.save_campaign(game, campaign_path())
 			refresh())
 	repair_button = button(controls,"Repair · 8",func():
 		if game.repair(map.selected,selected_build.get_item_text(selected_build.selected)):
-			refresh())
-	damage_button = button(controls,"Test damage",func():
-		if game.demo_disruption(map.selected,selected_build.get_item_text(selected_build.selected)):
 			refresh())
 	clear_button = button(controls,"Cancel order",func():
 		if map.unit >= 0:
@@ -142,7 +156,7 @@ func _ready():
 		map.unit = -1
 		map.queue_redraw(); refresh())
 	message = Label.new()
-	message.text = "Drag a formation or select it and tap an owned territory. Drag empty map to pan. Pinch or scroll to zoom."
+	message.text = "Select or drag a formation to plan a domestic route. Formations cross one sector per turn. Pinch or scroll to zoom."
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	message.add_theme_color_override("font_color",Color("a9c3b9"))
 	root.add_child(message)
@@ -160,7 +174,7 @@ func _ready():
 		if update_service.installer_path.is_empty():
 			update_service.begin_download()
 		else:
-			if not Saves.save_campaign(game):
+			if not Saves.save_campaign(game, campaign_path()):
 				update_label.text = "Could not save campaign. Update cancelled."
 				return
 			if update_service.launch_installer():
@@ -172,18 +186,90 @@ func _ready():
 		download_button.disabled = update_service.downloading or update_service.busy
 		download_button.text = "Download update" if update_service.installer_path.is_empty() else "Install update and restart")
 	add_child(update_service)
+	campaign_panel = CampaignPanel.new()
+	add_child(campaign_panel)
+	campaign_panel.setup(game)
+	campaign_panel.formation_selected.connect(func(id):
+		if game.units.has(id):
+			map.unit = id
+			map.selected = int(game.units[id].sector)
+			map.center = map.position_of(map.selected)
+			map.zoom = maxf(5.0, map.zoom)
+			toggle_base(false))
+	setup_nation_picker()
+	campaign_panel.updated.connect(func():
+		Saves.save_campaign(game, campaign_path())
+		refresh())
 	tick = Timer.new()
 	tick.wait_time = 1
 	tick.timeout.connect(func():
-		game.finish_projects(Time.get_unix_time_from_system())
+		game.advance_to(Time.get_unix_time_from_system())
+		if campaign_panel.visible:
+			campaign_panel.refresh()
 		refresh()
 		if Time.get_ticks_msec() - last_save >= 5000:
 			last_save = Time.get_ticks_msec()
-			Saves.save_campaign(game))
+			Saves.save_campaign(game, campaign_path()))
 	add_child(tick)
 	tick.start()
 	refresh()
+func campaign_path() -> String:
+	return Saves.nation_path(game.nation, tutorial_id)
+func setup_nation_picker():
+	nation_picker = AcceptDialog.new()
+	nation_picker.title = "Choose a nation"
+	nation_picker.get_ok_button().text = "Open campaign"
+	add_child(nation_picker)
+	var layout = VBoxContainer.new()
+	nation_picker.add_child(layout)
+	var help = Label.new()
+	help.text = "Each nation has its own local campaign."
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layout.add_child(help)
+	var search = LineEdit.new()
+	search.placeholder_text = "Find a nation"
+	search.custom_minimum_size.y = 44
+	layout.add_child(search)
+	nation_choices = OptionButton.new()
+	nation_choices.custom_minimum_size = Vector2(230, 44)
+	layout.add_child(nation_choices)
+	search.text_changed.connect(filter_nations)
+	nation_picker.about_to_popup.connect(func():
+		search.clear()
+		filter_nations("")
+		search.grab_focus())
+	nation_picker.confirmed.connect(switch_nation)
+func open_nation_picker():
+	nation_picker.popup_centered(Vector2i(340, 220))
+func filter_nations(query: String):
+	nation_choices.clear()
+	for nation in available_nations:
+		if query.strip_edges().is_empty() or str(nation.n).findn(query.strip_edges()) >= 0 or str(nation.iso).nocasecmp_to(query.strip_edges()) == 0:
+			nation_choices.add_item(str(nation.n), int(nation.id))
+			if int(nation.id) == game.nation:
+				nation_choices.select(nation_choices.item_count - 1)
+	nation_picker.get_ok_button().disabled = nation_choices.item_count == 0
+func switch_nation():
+	var next_nation = nation_choices.get_selected_id()
+	if next_nation < 0 or next_nation == game.nation:
+		return
+	if not Saves.save_campaign(game, campaign_path()) or not Saves.save_selection(next_nation):
+		message.text = "Could not save the campaign. Nation unchanged."
+		return
+	game = Campaign.new(game.world, next_nation)
+	Saves.restore_campaign(game, campaign_path())
+	game.advance_to(Time.get_unix_time_from_system())
+	map.setup(game)
+	campaign_panel.set_campaign(game)
+	toggle_base(false)
+	message.text = "%s campaign loaded." % game.world.nations[game.nation].n
+func end_day():
+	game.resolve()
+	Saves.save_campaign(game, campaign_path())
+	refresh()
 func refresh():
+	var remaining = maxi(0, ceili(game.next_turn_at - Time.get_unix_time_from_system()))
+	turn_label.text = "Next turn in %02d:%02d:%02d" % [floori(remaining / 3600.0), floori(remaining / 60.0) % 60, remaining % 60]
 	headline.text = "%s   |   DAY %d   |   CREDITS %d" % [game.world.nations[game.nation].n.to_upper(),game.day,game.credits]
 	var s = map.selected
 	var name = "Select territory"
@@ -196,16 +282,17 @@ func refresh():
 			status += "   %s L%d (%d%%)" % [kind,site[kind],game.condition(s,kind)]
 	var pending = ""
 	if not game.projects.is_empty():
-		var p = game.projects[0]
-		pending = " | %d projects · next %ds" % [game.projects.size(),maxi(0,int(ceil(p.due-Time.get_unix_time_from_system()))) ]
+		var next_due = float(game.projects[0].due)
+		for project in game.projects:
+			next_due = minf(next_due, float(project.due))
+		pending = " | %d projects · next %ds" % [game.projects.size(), maxi(0, ceili(next_due - Time.get_unix_time_from_system()))]
 	details.text = "%s · %s | %d formations | %d queued orders%s" % [name,status,game.units.size(),game.orders.size(),pending]
 	recruit_button.disabled = not game.owns(s) or game.credits < 20
-	build_button.disabled = not game.owns(s) or game.credits < 15
+	build_button.disabled = not game.owns(s) or game.credits < 15 or game.stockpiles.Materials < 2
 	clear_button.disabled = map.unit < 0
 	var kind = selected_build.get_item_text(selected_build.selected)
 	var has_site = int(game.buildings.get(str(s),{}).get(kind,0)) > 0
 	repair_button.disabled = not game.owns(s) or not has_site or game.condition(s,kind) >= 100 or game.credits < 8
-	damage_button.disabled = not game.owns(s) or not has_site or game.condition(s,kind) <= 0
 	event_label.text = "Latest event: " + (str(game.events[0].text) if not game.events.is_empty() else "None")
 	map.queue_redraw()
 
@@ -224,4 +311,4 @@ func toggle_base(show_base: bool):
 
 func _notification(what):
 	if (what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED) and game != null:
-		Saves.save_campaign(game)
+		Saves.save_campaign(game, campaign_path())

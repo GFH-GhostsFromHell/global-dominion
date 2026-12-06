@@ -19,6 +19,13 @@ var political: bool = true
 var label_font = ThemeDB.fallback_font
 func setup(campaign):
 	game = campaign
+	shapes.clear()
+	unit = -1
+	drag_unit = -1
+	dragging = false
+	dragged = false
+	pinch = false
+	touch_points.clear()
 	selected = game.home
 	for s in game.world.sectors:
 		var parts: Array = []
@@ -138,7 +145,9 @@ func _draw():
 				slot += 1
 	for id in game.orders:
 		if game.units.has(id):
-			draw_order(screen(position_of(int(game.units[id].sector))),screen(position_of(int(game.orders[id]))),Color("96d4ed"))
+			var route = game.domestic_route(int(game.units[id].sector), int(game.orders[id]))
+			for hop in range(1, route.size()):
+				draw_order(screen(position_of(route[hop - 1])), screen(position_of(route[hop])), Color("96d4ed"))
 	if dragging and dragged and drag_unit >= 0 and game.units.has(drag_unit):
 		draw_order(screen(position_of(int(game.units[drag_unit].sector))),last,Color("e8c67d"))
 	for id in game.units:
@@ -175,10 +184,7 @@ func finish(p: Vector2):
 	if dragged and drag_unit >= 0:
 		unit = drag_unit
 		var target = sector_at(p)
-		if game.queue_move(unit,target):
-			notice.emit("Transfer queued. Resolve day to execute.")
-		else:
-			notice.emit("Choose an owned sector for this preview.")
+		queue_destination(target)
 	elif not dragged:
 		var hit = unit_at(p)
 		if hit >= 0:
@@ -188,13 +194,20 @@ func finish(p: Vector2):
 			var target = sector_at(p)
 			if target >= 0:
 				selected = target
-				if unit >= 0 and game.owns(target):
-					game.queue_move(unit,target)
-					notice.emit("Transfer queued. Tap Cancel to clear selection and order.")
+				if unit >= 0:
+					queue_destination(target)
 	dragging = false
 	drag_unit = -1
 	changed.emit()
 	queue_redraw()
+func queue_destination(target: int):
+	if not game.queue_move(unit, target):
+		notice.emit("No route through owned territories to that destination.")
+	elif game.orders.has(unit):
+		var route = game.domestic_route(int(game.units[unit].sector), target)
+		notice.emit("Transfer queued · %d daily turns to arrival." % (route.size() - 1))
+	else:
+		notice.emit("Transfer cleared.")
 func _gui_input(event):
 	if game == null:
 		return

@@ -2,7 +2,7 @@
 [Setup]
 AppId=GlobalDominion.Native
 AppName=Global Dominion
-AppVersion=0.15.2
+AppVersion=0.16.0
 DefaultDirName={localappdata}\Programs\Global Dominion
 DefaultGroupName=Global Dominion
 PrivilegesRequired=lowest

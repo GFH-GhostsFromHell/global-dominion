@@ -1,13 +1,21 @@
 # Global Dominion
-Godot 4.4.1 project. Includes the previous native domestic-transfer tutorial, world data, simple recruitment and construction, plus a procedural 3D settlement preview and passive update checks. Select a territory, use 3D settlement, build a farm/factory/power station, and rotate or zoom the preview. The preview depicts completed facilities and local formation markers, not a fully interactive city editor or animated combat simulation. Test builds use the manual Resolve day control.
 
-Play the native prototype with the [latest Windows installer](https://github.com/GFH-GhostsFromHell/global-dominion/releases/latest/download/GlobalDominion-Setup.exe) or [standalone Windows EXE](https://github.com/GFH-GhostsFromHell/global-dominion/releases/latest/download/GlobalDominion.exe). See [GitHub releases](GITHUB_RELEASES.md) for Android availability, checksums, and release instructions. Campaigns autosave to your local application data directory.
+Global Dominion is an offline strategy game made with Godot 4.4.1. The map covers the world, and selected settlements have a separate 3D view.
 
-## Version 0.15 — Regional development
-The strategic map stays 2D; the separate settlement viewer is lightweight 3D. Capitals start with level-2 settlements. Build/upgrade settlements, gold mines and oil refineries alongside existing facilities. Levels 1–5 change the settlement display; regional resource markers appear when zoomed in. This preview uses fictional resource locations and credits, not a full resource-chain model.
+[Download the latest stable release](https://github.com/GFH-GhostsFromHell/global-dominion/releases/latest) for Windows or Android. [Build and release instructions](GITHUB_RELEASES.md) cover local exports, CI and updates.
 
-To test site condition: select an owned territory and an existing facility in the dropdown, then press **Test damage**. Each press lowers condition by 50 points, to a minimum of zero. Damaged facilities have reduced credit output where applicable; ruined sites remain on the map and appear as rubble in the settlement viewer. **Repair** costs 8 credits and completes in 30 seconds; construction costs 15 credits and takes 60 seconds. This is a local scripted disruption demonstration, not a live battle system. Native capture, AI, and network multiplayer remain outside this prototype. The 3D viewer displays at most 16 plots.
+## Campaign gameplay in 0.16 development
+
+- **Campaigns.** Choose a playable nation. Each nation has a separate autosave. The existing Canadian campaign continues from its original save.
+- **Turns.** The campaign advances every 24 hours. Use **End day** to resolve a turn immediately. Construction and research run on shorter timers. Offline catch-up is capped at 30 turns.
+- **Economy.** Farms produce food, refineries produce fuel, and factories produce materials. Settlements and formations use food, and factories use fuel. Power shortfalls reduce output. Construction uses credits and materials. Open **Campaign → Economy** to check the next turn’s projected production and trade with a simulated partner.
+- **Trade agreements.** Trade at least ten units with a partner to offer an agreement. It resolves on the next turn and reduces buy and sell price spreads with that partner.
+- **Research.** Industry increases materials output. Infrastructure expands grid capacity and speeds construction. Economy increases daily revenue. Finish the current project to unlock the next in its branch.
+- **Formations.** Select a formation from the map or the campaign panel, then choose a destination connected through owned sectors. The route is drawn on the map, and the formation crosses one sector per turn.
+- **Chronicle.** Review the last 60 daily reports, including treasury, stockpiles, formation count and supply shortages.
+
+The native game still has domestic movement only. AI expansion, territorial conflict, equipment production and the web version’s map replay remain unported.
 
 ## Development
 
-See [BUILD.md](BUILD.md) for local exports. Run `python tests/check_data.py`, import the project with Godot 4.4.1, and run `godot --headless --path . --script res://tests/test_development.gd` for gameplay and save/restore checks.
+Run `python tests/check_data.py`, import with Godot 4.4.1, and run `godot --headless --path . --script res://tests/test_development.gd`. The regression checks cover the campaign clock, development, trade and diplomacy, research, formation routing, and loading legacy saves. See [BUILD.md](BUILD.md) for local exports.

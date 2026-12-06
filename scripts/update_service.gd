@@ -1,8 +1,8 @@
 extends Node
 ## Release checks are passive; installing requires an explicit second click.
 signal status_changed(message: String, download_url: String)
-const BUILD = 17
-const VERSION = "0.15.2"
+const BUILD = 18
+const VERSION = "0.16.0"
 const CHECK_SECONDS = 900.0
 const RELEASE_ROOT = "https://github.com/GFH-GhostsFromHell/global-dominion/releases/"
 var request_node: HTTPRequest

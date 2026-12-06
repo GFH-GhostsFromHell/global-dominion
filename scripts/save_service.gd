@@ -2,10 +2,28 @@ extends RefCounted
 ## Local prototype saves are versioned and stored outside the application directory.
 const SAVE_PATH = "user://campaign.save"
 const SCHEMA = 1
+const PREFERENCES_PATH = "user://campaign-selection.cfg"
+
+static func nation_path(nation: int, tutorial: int) -> String:
+	return SAVE_PATH if nation == tutorial else "user://campaign-%d.save" % nation
+
+static func selected_nation(fallback: int) -> int:
+	var settings = ConfigFile.new()
+	if settings.load(PREFERENCES_PATH) != OK:
+		return fallback
+	var nation = settings.get_value("campaign", "nation", fallback)
+	return nation if nation is int else fallback
+
+static func save_selection(nation: int) -> bool:
+	var settings = ConfigFile.new()
+	settings.set_value("campaign", "nation", nation)
+	return settings.save(PREFERENCES_PATH) == OK
 const FIELDS = ["day","credits","owner","buildings","damage","events","units","orders","next_unit","projects","home"]
 static func save_campaign(game, path: String = SAVE_PATH) -> bool:
 	var state = {"schema":SCHEMA, "nation":game.nation}
 	for field in FIELDS:
+		state[field] = game.get(field)
+	for field in game.SAVED_CAMPAIGN_FIELDS:
 		state[field] = game.get(field)
 	var file = FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if file == null:
@@ -59,7 +77,52 @@ static func restore_campaign(game, path: String = SAVE_PATH) -> bool:
 				valid = false
 		if not valid:
 			continue
+		if not valid_campaign_extension(game, state):
+			continue
 		for field in FIELDS:
 			game.set(field,state[field])
+		for field in game.SAVED_CAMPAIGN_FIELDS:
+			if state.has(field):
+				game.set(field, state[field])
 		return true
 	return false
+
+static func valid_campaign_extension(game, state: Dictionary) -> bool:
+	for field in game.SAVED_CAMPAIGN_FIELDS:
+		if state.has(field) and typeof(state[field]) != game.SAVED_CAMPAIGN_FIELDS[field]:
+			return false
+	if state.has("next_turn_at") and (not is_finite(state.next_turn_at) or state.next_turn_at <= 0):
+		return false
+	for field in ["stockpiles", "market_stock", "research"]:
+		if not state.has(field):
+			continue
+		for key in game.get(field):
+			var value = state[field].get(key)
+			if not value is int or value < 0:
+				return false
+			if field == "market_stock" and value > 100:
+				return false
+			if field == "research" and value > game.RESEARCH[key].size():
+				return false
+	if state.has("partners"):
+		for partner in state.partners:
+			var relationship = state.partners[partner]
+			if not partner is int or partner < 0 or partner >= game.world.nations.size() or partner == game.nation or not relationship is Dictionary:
+				return false
+			if not relationship.get("volume") is int or relationship.volume < 0 or relationship.volume > 100:
+				return false
+			if not relationship.get("pending") is bool or not relationship.get("agreement") is bool:
+				return false
+	if state.has("chronicle"):
+		if state.chronicle.size() > 60:
+			return false
+		for entry in state.chronicle:
+			if not entry is Dictionary or not entry.get("day") is int or not entry.get("income") is int or not entry.get("credits") is int or not entry.get("territories") is int or not entry.get("formations") is int:
+				return false
+			for key in ["stockpiles", "shortages"]:
+				if not entry.get(key) is Dictionary:
+					return false
+				for resource in game.RESOURCES:
+					if not entry[key].get(resource) is int:
+						return false
+	return true

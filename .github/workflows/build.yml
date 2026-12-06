@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/build.yml'
       - 'project.godot'
       - 'main.tscn'
       - 'scripts/**'
@@ -13,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a versioned draft release (requires persistent Android signing secrets)
+        description: Publish the tested Windows and signed Android binaries
         type: boolean
         default: false
 permissions:
@@ -46,11 +47,12 @@ jobs:
           unzip -q /tmp/templates.zip -d /tmp/godot-templates
           cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
           echo "$HOME/bin" >> "$GITHUB_PATH"
+      - uses: android-actions/setup-android@v3
       - name: Configure Android SDK
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME:?Android SDK not available}"
-          sdkmanager --sdk_root="$sdk" 'platform-tools' 'build-tools;34.0.0' 'platforms;android-34'
+          sdkmanager --sdk_root="$sdk" 'platform-tools' 'build-tools;35.0.0' 'platforms;android-35'
           mkdir -p "$HOME/.config/godot"
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' "$JAVA_HOME" "$sdk" > "$HOME/.config/godot/editor_settings-4.4.tres"
       - name: Validate source and run tests
@@ -61,6 +63,9 @@ jobs:
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/import.log; then exit 1; fi
           timeout 60 godot --headless --path . --script res://tests/test_development.gd 2>&1 | tee /tmp/test.log
           grep -F 'PASS: local development, disruption and repair' /tmp/test.log
+          grep -F 'PASS: local save and restore' /tmp/test.log
+          timeout 60 godot --headless --path . --quit-after 30 2>&1 | tee /tmp/startup.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/startup.log; then exit 1; fi
           if grep -E 'SCRIPT ERROR|Parse Error' /tmp/test.log; then exit 1; fi
       - name: Configure Android signing
         env:
@@ -76,13 +81,13 @@ jobs:
             echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
-            sed -i "s|update_manifest_url=\"\"|update_manifest_url=\"https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/manifest.json\"|" project.godot
           else
             keytool -genkeypair -keystore "$RUNNER_TEMP/preview.jks" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=Global Dominion CI Preview' -noprompt
             echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$RUNNER_TEMP/preview.jks" >> "$GITHUB_ENV"
             echo 'GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey' >> "$GITHUB_ENV"
             echo 'GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android' >> "$GITHUB_ENV"
             sed -i 's/com.globaldominion.game/com.globaldominion.preview/' export_presets.cfg
+            sed -i 's|^update_manifest_url=.*|update_manifest_url=""|' project.godot
           fi
       - name: Export native binaries
         run: |
@@ -95,7 +100,7 @@ jobs:
           if grep -E 'SCRIPT ERROR|Parse Error|Export failed' /tmp/windows.log /tmp/android.log; then exit 1; fi
           test -s dist/GlobalDominion.exe
           test -s dist/GlobalDominion.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs dist/GlobalDominion.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/GlobalDominion.apk
       - uses: actions/upload-artifact@v4
         with:
           name: native-binaries
@@ -119,10 +124,22 @@ jobs:
       - name: Build Windows installer
         shell: pwsh
         run: |
-          choco install innosetup --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" GlobalDominion.iss
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          & $iscc GlobalDominion.iss
           if ($LASTEXITCODE -ne 0 -or !(Test-Path dist/GlobalDominion-Setup.exe)) { throw 'Installer build failed' }
+      - name: Smoke test installer and installed application
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'gd-install-test'
+          $p = Start-Process -FilePath (Resolve-Path dist/GlobalDominion-Setup.exe) -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dir + '"')) -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or !(Test-Path "$dir\GlobalDominion.exe")) { throw 'Installation failed' }
+          $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('--headless','--quit-after','30') -PassThru
+          if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Game launch timed out' }
+          if ($app.ExitCode -ne 0) { throw 'Game exited with an error' }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
@@ -144,7 +161,7 @@ jobs:
         with:
           name: windows-installer
           path: dist
-      - name: Prepare draft release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -162,4 +179,4 @@ jobs:
           with open('dist/manifest.json','w') as f: json.dump(data,f,indent=2)
           PY
           (cd dist && sha256sum GlobalDominion.exe GlobalDominion-Setup.exe GlobalDominion.apk manifest.json > SHA256SUMS.txt)
-          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Global Dominion $version" --notes 'Native preview. Test installation and upgrades before publishing.' dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/GlobalDominion.apk dist/manifest.json dist/SHA256SUMS.txt
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version" --notes 'Native prototype for Windows x64 and Android. Windows binaries are unsigned. Android uses the persistent Global Dominion signing key. Local campaigns are stored separately from the application binaries.' dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/GlobalDominion.apk dist/manifest.json dist/SHA256SUMS.txt

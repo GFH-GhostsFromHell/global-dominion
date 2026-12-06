@@ -13,7 +13,6 @@ var download_url = ""
 var checksum = ""
 var installer_path = ""
 var downloading = false
-var last_attempt = -1000.0
 func _ready():
 	request_node = HTTPRequest.new()
 	request_node.timeout = 15.0
@@ -34,13 +33,11 @@ func _ready():
 	check_timer.start()
 	call_deferred("check_now")
 func _notification(what):
-	if what == NOTIFICATION_APPLICATION_FOCUS_IN and is_node_ready():
-		if Time.get_ticks_msec()/1000.0 - last_attempt >= 60.0:
-			check_now()
+	if (what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED) and is_node_ready():
+		check_now()
 func check_now():
 	if busy or downloading or not installer_path.is_empty() or not is_instance_valid(request_node):
 		return
-	last_attempt = Time.get_ticks_msec()/1000.0
 	var endpoint = str(ProjectSettings.get_setting("global_dominion/update_manifest_url", "")).strip_edges()
 	if endpoint != RELEASE_ROOT + "latest/download/manifest.json":
 		status_changed.emit("Updates not configured for this preview.", "")

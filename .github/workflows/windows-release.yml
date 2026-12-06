@@ -95,11 +95,24 @@ jobs:
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'gd-install-test'
+          $previous = Join-Path $env:RUNNER_TEMP 'gd-previous-setup.exe'
+          Invoke-WebRequest -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/windows-v0.20.0/GlobalDominion-Setup.exe" -OutFile $previous
+          $old = Start-Process -FilePath $previous -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dir + '"')) -PassThru -Wait
+          if ($old.ExitCode -ne 0) { throw 'Previous installer failed' }
+          $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('--headless','--max-fps','60','--quit-after','420') -PassThru
+          if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Previous game timed out' }
+          $save = Join-Path $env:APPDATA 'Godot\app_userdata\Global Dominion\campaign.save'
+          if ($app.ExitCode -ne 0 -or !(Test-Path $save)) { throw 'Previous game did not save' }
+          $savedHash = (Get-FileHash $save).Hash
+          $oldExeHash = (Get-FileHash "$dir\GlobalDominion.exe").Hash
           $p = Start-Process -FilePath (Resolve-Path dist/GlobalDominion-Setup.exe) -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dir + '"')) -PassThru -Wait
           if ($p.ExitCode -ne 0 -or !(Test-Path "$dir\GlobalDominion.exe")) { throw 'Installation failed' }
-          $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('--headless','--quit-after','30') -PassThru
+          if ((Get-FileHash $save).Hash -ne $savedHash) { throw 'Upgrade changed campaign save' }
+          if ((Get-FileHash "$dir\GlobalDominion.exe").Hash -eq $oldExeHash) { throw 'Upgrade did not replace executable' }
+          $log = Join-Path $env:RUNNER_TEMP 'gd-upgrade.log'
+          $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('--headless','--quit-after','30','--log-file',('"' + $log + '"')) -PassThru
           if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Game launch timed out' }
-          if ($app.ExitCode -ne 0) { throw 'Game exited with an error' }
+          if ($app.ExitCode -ne 0 -or !(Test-Path $log) -or (Select-String -Path $log -Pattern 'SCRIPT ERROR|Parse Error|World data could not be loaded')) { throw 'Upgraded game failed to start' }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
@@ -158,4 +171,4 @@ jobs:
           (cd dist && sha256sum *.exe *.json $(find . -maxdepth 1 -name '*.apk' -printf '%f ') > SHA256SUMS.txt)
           assets=(dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/manifest.json dist/SHA256SUMS.txt)
           if [[ -f dist/GlobalDominion.apk ]]; then assets+=(dist/GlobalDominion.apk); fi
-          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version — Windows update" --notes 'Windows development update with unified project timing, road construction, regional production bonuses and persistent infrastructure damage and repair. The previous Android release is retained unchanged where available; Android signing credentials must be restored before a new Android build. Windows binaries are unsigned.' "${assets[@]}"
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version — Windows update" --notes 'Windows development update with campaign objectives, industrial and military map modes, regional management, resource HUD and expanded procedural settlement models. The previous Android release is retained unchanged where available; Android signing credentials must be restored before a new Android build. Windows binaries are unsigned.' "${assets[@]}"

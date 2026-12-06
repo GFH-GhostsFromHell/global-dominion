@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a public Windows prototype release
+        description: Publish a Windows-only prerelease without changing the standard downloads
         type: boolean
         default: false
   push:
@@ -139,4 +139,4 @@ jobs:
           Path('dist/manifest.json').write_text(json.dumps(data,indent=2)+'\n')
           PY
           (cd dist && sha256sum GlobalDominion.exe GlobalDominion-Setup.exe manifest.json > SHA256SUMS.txt)
-          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version — Windows prototype" --notes 'Offline native prototype. Windows binaries are unsigned. The installer supports in-place upgrades and the game includes local autosave and an opt-in verified updater.' dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/manifest.json dist/SHA256SUMS.txt
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "Global Dominion $version — Windows prototype" --notes 'Offline native prototype. Windows binaries are unsigned. The installer supports in-place upgrades and the game includes local autosave and an opt-in verified updater.' dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/manifest.json dist/SHA256SUMS.txt

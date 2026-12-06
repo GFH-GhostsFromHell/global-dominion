@@ -1,0 +1,164 @@
+name: Native Windows and Android builds
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'project.godot'
+      - 'main.tscn'
+      - 'scripts/**'
+      - 'assets/**'
+      - 'tests/**'
+      - 'export_presets.cfg'
+      - 'GlobalDominion.iss'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a versioned draft release (requires persistent Android signing secrets)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: native-build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GODOT_VERSION: 4.4.1
+      PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Godot and matching templates
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          curl -fL --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          curl -fL --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o /tmp/templates.zip
+          mkdir -p "$HOME/bin" "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          unzip -q /tmp/godot.zip -d /tmp/godot-editor
+          install -m 755 /tmp/godot-editor/Godot_v${GODOT_VERSION}-stable_linux.x86_64 "$HOME/bin/godot"
+          unzip -q /tmp/templates.zip -d /tmp/godot-templates
+          cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: Configure Android SDK
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?Android SDK not available}"
+          sdkmanager --sdk_root="$sdk" 'platform-tools' 'build-tools;34.0.0' 'platforms;android-34'
+          mkdir -p "$HOME/.config/godot"
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' "$JAVA_HOME" "$sdk" > "$HOME/.config/godot/editor_settings-4.4.tres"
+      - name: Validate source and run tests
+        run: |
+          set -euo pipefail
+          python3 tests/check_data.py
+          godot --headless --editor --path . --import 2>&1 | tee /tmp/import.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/import.log; then exit 1; fi
+          timeout 60 godot --headless --path . --script res://tests/test_development.gd 2>&1 | tee /tmp/test.log
+          grep -F 'PASS: local development, disruption and repair' /tmp/test.log
+          if grep -E 'SCRIPT ERROR|Parse Error' /tmp/test.log; then exit 1; fi
+      - name: Configure Android signing
+        env:
+          KEY_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ "$PUBLISH" == true ]]; then
+            test -n "$KEY_B64" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+            printf '%s' "$KEY_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            chmod 600 "$RUNNER_TEMP/release.jks"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            sed -i "s|update_manifest_url=\"\"|update_manifest_url=\"https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/manifest.json\"|" project.godot
+          else
+            keytool -genkeypair -keystore "$RUNNER_TEMP/preview.jks" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=Global Dominion CI Preview' -noprompt
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$RUNNER_TEMP/preview.jks" >> "$GITHUB_ENV"
+            echo 'GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey' >> "$GITHUB_ENV"
+            echo 'GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android' >> "$GITHUB_ENV"
+            sed -i 's/com.globaldominion.game/com.globaldominion.preview/' export_presets.cfg
+          fi
+      - name: Export native binaries
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          godot --headless --path . --export-release 'Windows Desktop' dist/GlobalDominion.exe 2>&1 | tee /tmp/windows.log
+          mode=--export-debug
+          if [[ "$PUBLISH" == true ]]; then mode=--export-release; fi
+          godot --headless --path . "$mode" Android dist/GlobalDominion.apk 2>&1 | tee /tmp/android.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Export failed' /tmp/windows.log /tmp/android.log; then exit 1; fi
+          test -s dist/GlobalDominion.exe
+          test -s dist/GlobalDominion.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs dist/GlobalDominion.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-binaries
+          path: |
+            dist/GlobalDominion.exe
+            dist/GlobalDominion.apk
+          if-no-files-found: error
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/preview.jks"
+  installer:
+    needs: export
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-binaries
+          path: dist
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" GlobalDominion.iss
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path dist/GlobalDominion-Setup.exe)) { throw 'Installer build failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/GlobalDominion-Setup.exe
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: [export, installer]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-binaries
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: dist
+      - name: Prepare draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^config\/version="\([^"]*\)"/\1/p' project.godot)
+          build=$(sed -n 's/^const BUILD = \([0-9]*\)$/\1/p' scripts/update_service.gd)
+          test -n "$version" && test -n "$build"
+          tag="v$version"
+          export version build tag
+          python3 - <<'PY'
+          import json, os
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['tag']}"
+          data = {p: {'version':os.environ['version'], 'build':int(os.environ['build']), 'url':base+'/'+name} for p,name in [('windows','GlobalDominion-Setup.exe'),('android','GlobalDominion.apk')]}
+          with open('dist/manifest.json','w') as f: json.dump(data,f,indent=2)
+          PY
+          (cd dist && sha256sum GlobalDominion.exe GlobalDominion-Setup.exe GlobalDominion.apk manifest.json > SHA256SUMS.txt)
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Global Dominion $version" --notes 'Native preview. Test installation and upgrades before publishing.' dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/GlobalDominion.apk dist/manifest.json dist/SHA256SUMS.txt

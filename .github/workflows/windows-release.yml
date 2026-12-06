@@ -1,0 +1,142 @@
+name: Windows installer and update release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a public Windows prototype release
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - 'project.godot'
+      - 'scripts/**'
+      - 'assets/**'
+      - 'export_presets.cfg'
+      - 'GlobalDominion.iss'
+      - 'tests/**'
+permissions:
+  contents: read
+concurrency:
+  group: windows-native-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GODOT_VERSION: 4.4.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Godot and export templates
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          curl -fL --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          curl -fL --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o /tmp/templates.zip
+          mkdir -p "$HOME/bin" "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          unzip -q /tmp/godot.zip -d /tmp/godot-editor
+          install -m 755 /tmp/godot-editor/Godot_v${GODOT_VERSION}-stable_linux.x86_64 "$HOME/bin/godot"
+          unzip -q /tmp/templates.zip -d /tmp/godot-templates
+          cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: Check data, scripts and persistence
+        run: |
+          set -euo pipefail
+          python3 tests/check_data.py
+          timeout 180 godot --headless --editor --path . --import 2>&1 | tee /tmp/import.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/import.log; then exit 1; fi
+          timeout 60 godot --headless --path . --script res://tests/test_development.gd 2>&1 | tee /tmp/test.log
+          grep -F 'PASS: local development, disruption and repair' /tmp/test.log
+          grep -F 'PASS: local save and restore' /tmp/test.log
+          if grep -E 'SCRIPT ERROR|Parse Error' /tmp/test.log; then exit 1; fi
+          timeout 60 godot --headless --path . --quit-after 20 2>&1 | tee /tmp/smoke.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/smoke.log; then exit 1; fi
+      - name: Export Windows executable
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          godot --headless --path . --export-release 'Windows Desktop' dist/GlobalDominion.exe 2>&1 | tee /tmp/export.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Export failed' /tmp/export.log; then exit 1; fi
+          test -s dist/GlobalDominion.exe
+          python3 -c "from pathlib import Path; assert Path('dist/GlobalDominion.exe').open('rb').read(2)==b'MZ'"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-executable
+          path: dist/GlobalDominion.exe
+          if-no-files-found: error
+  installer:
+    needs: export
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-executable
+          path: dist
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          & $iscc GlobalDominion.iss
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path dist/GlobalDominion-Setup.exe)) { throw 'Installer build failed' }
+      - name: Smoke test installer and installed application
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'gd-install-test'
+          $p = Start-Process -FilePath (Resolve-Path dist/GlobalDominion-Setup.exe) -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dir + '"')) -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or !(Test-Path "$dir\GlobalDominion.exe")) { throw 'Installation failed' }
+          $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('--headless','--quit-after','30') -PassThru
+          if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Game launch timed out' }
+          if ($app.ExitCode -ne 0) { throw 'Game exited with an error' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/GlobalDominion-Setup.exe
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: [export, installer]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-executable
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: dist
+      - name: Publish Windows prototype and checksum manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^config\/version="\([^"]*\)"/\1/p' project.godot)
+          build=$(sed -n 's/^const BUILD = \([0-9]*\)$/\1/p' scripts/update_service.gd)
+          test -n "$version" && test -n "$build"
+          tag="windows-v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists. Increment version and build for a new update."
+            exit 1
+          fi
+          export version build tag
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          name = 'GlobalDominion-Setup.exe'
+          url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['tag']}/{name}"
+          digest = hashlib.sha256(Path('dist',name).read_bytes()).hexdigest()
+          data = {'windows': {'version':os.environ['version'], 'build':int(os.environ['build']), 'url':url, 'sha256':digest}}
+          Path('dist/manifest.json').write_text(json.dumps(data,indent=2)+'\n')
+          PY
+          (cd dist && sha256sum GlobalDominion.exe GlobalDominion-Setup.exe manifest.json > SHA256SUMS.txt)
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version — Windows prototype" --notes 'Offline native prototype. Windows binaries are unsigned. The installer supports in-place upgrades and the game includes local autosave and an opt-in verified updater.' dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/manifest.json dist/SHA256SUMS.txt

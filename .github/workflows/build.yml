@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 30
     env:
       GODOT_VERSION: 4.4.1
-      PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+      PUBLISH: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish]')) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -68,6 +68,7 @@ jobs:
           grep -F 'PASS: local save and restore' /tmp/test.log
           grep -F 'PASS: turn clock, economy, diplomacy, research, transfers and save upgrades' /tmp/test.log
           grep -F 'PASS: production, formation training, rival response, occupation, replay and campaign outcomes' /tmp/test.log
+          grep -F 'PASS: persistent city plot construction' /tmp/test.log
           timeout 60 godot --headless --path . --quit-after 30 2>&1 | tee /tmp/startup.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/startup.log; then exit 1; fi
           if grep -E 'SCRIPT ERROR|Parse Error' /tmp/test.log; then exit 1; fi
@@ -174,7 +175,7 @@ jobs:
           path: dist/GlobalDominion-Setup.exe
           if-no-files-found: error
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish]'))) && github.ref == 'refs/heads/main'
     needs: [export, installer]
     runs-on: ubuntu-24.04
     permissions:
@@ -207,4 +208,4 @@ jobs:
           with open('dist/manifest.json','w') as f: json.dump(data,f,indent=2)
           PY
           (cd dist && sha256sum GlobalDominion.exe GlobalDominion-Setup.exe GlobalDominion.apk manifest.json > SHA256SUMS.txt)
-          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version" --notes 'Native prototype for Windows x64 and Android. Windows binaries are unsigned. Android uses the persistent Global Dominion signing key. Local campaigns are stored separately from the application binaries.' dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/GlobalDominion.apk dist/manifest.json dist/SHA256SUMS.txt
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version" --notes 'Development release for Windows x64 and Android. Windows binaries are unsigned. Android uses the persistent Global Dominion signing key. Local campaigns are stored separately from the application binaries.' dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/GlobalDominion.apk dist/manifest.json dist/SHA256SUMS.txt

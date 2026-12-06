@@ -1,0 +1,87 @@
+name: Verify Android in-place upgrade
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/android-release-upgrade.yml']
+
+permissions: {}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Retrieve and verify both signed builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name=GlobalDominion-0.15.1-Upgrade-Fixture.apk
+          asset=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .name == \"Private Android 0.15.1 upgrade test fixture\") | .assets[] | select(.name == \"$name\") | .id")
+          test -n "$asset"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > previous.apk
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.15.2/GlobalDominion.apk" -o current.apk
+          sha256sum -c <<'CHECKSUMS'
+          5e01254db3ab4567e7b0d2a08793ceb5ca98bf7720e6709409044ceeae1c3343  previous.apk
+          923ed6b8e2fbd4d1823059f976d62f62940cf4aea1c48eceb02bc1bc4addeab0  current.apk
+          CHECKSUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-upgrade-pair
+          path: |
+            previous.apk
+            current.apk
+          retention-days: 1
+
+  upgrade:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-upgrade-pair
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare hardware acceleration and the upgrade test
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          cat > upgrade-test.sh <<'TEST'
+          set -euo pipefail
+          package=com.globaldominion.game
+          activity="$package/com.godot.game.GodotApp"
+          adb shell getprop ro.product.cpu.abilist | grep -q arm64-v8a
+          adb install --no-incremental previous.apk
+          adb shell dumpsys package "$package" > previous-installed.txt
+          grep -Eq 'versionCode=16([[:space:]]|$)' previous-installed.txt
+          adb shell am start -W -n "$activity" | tee previous-launch.txt
+          grep -q 'Status: ok' previous-launch.txt
+          adb shell pidof "$package"
+          adb shell am force-stop "$package"
+          adb install --no-incremental -r current.apk
+          adb shell dumpsys package "$package" > current-installed.txt
+          grep -Eq 'versionCode=17([[:space:]]|$)' current-installed.txt
+          for field in appId firstInstallTime; do
+            previous=$(grep -m1 "$field=" previous-installed.txt)
+            current=$(grep -m1 "$field=" current-installed.txt)
+            test "$previous" = "$current"
+            printf 'Preserved %s\n' "$field"
+          done
+          adb shell am start -W -n "$activity" | tee current-launch.txt
+          grep -q 'Status: ok' current-launch.txt
+          adb shell pidof "$package"
+          echo 'Android in-place upgrade 16 -> 17 passed'
+          TEST
+      - name: Upgrade the installed app and verify its identity
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis_playstore
+          arch: x86_64
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: bash upgrade-test.sh

@@ -1,0 +1,46 @@
+name: Verify published Android installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/android-release-smoke.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Enable hardware-accelerated emulation
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Download and verify the stable APK
+        run: |
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download"
+          curl -fsSL --retry 3 "$base/GlobalDominion.apk" -o GlobalDominion.apk
+          curl -fsSL --retry 3 "$base/SHA256SUMS.txt" -o SHA256SUMS.txt
+          awk '$2 == "GlobalDominion.apk" { print }' SHA256SUMS.txt | sha256sum -c -
+      - name: Install, launch and reinstall the signed APK
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis_playstore
+          arch: x86_64
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            adb shell getprop ro.product.cpu.abilist | grep -q arm64-v8a
+            adb install --no-incremental GlobalDominion.apk
+            adb shell am start -W -n com.globaldominion.game/com.godot.game.GodotApp | tee launch.log
+            grep -q 'Status: ok' launch.log
+            adb shell pidof com.globaldominion.game
+            adb install --no-incremental -r GlobalDominion.apk
+            adb shell am start -W -n com.globaldominion.game/com.godot.game.GodotApp | tee relaunch.log
+            grep -q 'Status: ok' relaunch.log
+            adb shell pidof com.globaldominion.game

@@ -39,6 +39,8 @@ func _initialize():
 	print("PASS: interactive campaign clock and save migration")
 	verify_project_clock(data)
 	print("PASS: unified campaign project clock")
+	verify_infrastructure(data)
+	print("PASS: regional infrastructure and capture damage")
 	quit()
 
 func verify_campaign_loop():
@@ -219,4 +221,27 @@ func verify_project_clock(world: Dictionary):
 	assert(loaded.output_level(sector, "Factory") == 1.0)
 	assert(loaded.start_research("Industry", loaded.project_now()))
 	assert(loaded.active_research().due == 1150.0)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func verify_infrastructure(world: Dictionary):
+	var game = Campaign.new(world,0)
+	var sector = game.home
+	game.buildings[str(sector)] = {"Farm": 5, "Power station": 5, "Settlement": 2}
+	var before = int(game.economy_report().output.Food)
+	assert(game.build_on_plot(sector, "Road", 35))
+	game.finish_projects(Time.get_unix_time_from_system()+120)
+	assert(game.city_layout(sector)[35] == "Road")
+	assert(int(game.economy_report().output.Food) > before)
+	game.damage_after_capture(sector)
+	assert(game.condition(sector, "Road") == 75)
+	assert(game.condition(sector, "Farm") == 75)
+	assert(game.repair(sector,"Road"))
+	game.finish_projects(Time.get_unix_time_from_system()+120)
+	assert(game.condition(sector,"Road") == 100)
+	var path = "user://infrastructure-%d.save" % Time.get_ticks_usec()
+	assert(Saves.save_campaign(game,path))
+	var loaded = Campaign.new(world,0)
+	assert(Saves.restore_campaign(loaded,path))
+	assert(loaded.city_layout(sector)[35] == "Road")
+	assert(loaded.condition(sector,"Farm") == 75)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

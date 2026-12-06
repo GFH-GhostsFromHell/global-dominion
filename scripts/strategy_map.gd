@@ -145,7 +145,7 @@ func _draw():
 				draw_rect(Rect2(p+offset,Vector2(3,4+i%2)),town_color)
 		if zoom >= 3.0:
 			var slot = 0
-			for kind in ["Gold mine","Oil refinery","Farm","Factory","Power station"]:
+			for kind in ["Gold mine","Oil refinery","Farm","Factory","Power station","Road"]:
 				if not site.has(kind):
 					continue
 				var q = p+Vector2(16+slot*16,15)
@@ -153,7 +153,7 @@ func _draw():
 				var health = game.condition(int(sid),kind)
 				draw_circle(q,7,Color("23383a"))
 				draw_arc(q,7,0,TAU,16,c if health == 100 else Color("db8069"),1.6,true)
-				var glyph = {"Gold mine":"G","Oil refinery":"O","Farm":"F","Factory":"I","Power station":"P"}[kind]
+				var glyph = {"Gold mine":"G","Oil refinery":"O","Farm":"F","Factory":"I","Power station":"P","Road":"R"}[kind]
 				draw_string(label_font,q+Vector2(-4,4),glyph if health > 0 else "×",HORIZONTAL_ALIGNMENT_LEFT,-1,11,c)
 				slot += 1
 	for id in game.orders:

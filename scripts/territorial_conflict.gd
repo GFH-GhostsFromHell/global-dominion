@@ -84,6 +84,8 @@ static func resolve_orders(game):
 			game.record_event(sector, "Contest for %s failed · %d vs %d strength" % [game.world.sectors[sector].n, strength, rival_strength(game, sector)])
 
 static func set_control(game, sector: int, faction: int):
+	if controller(game, sector) != faction:
+		game.damage_after_capture(sector)
 	if int(game.owner[sector]) == faction:
 		game.occupations.erase(sector)
 		game.record_event(sector, "%s regained control of %s" % [game.world.nations[faction].n, game.world.sectors[sector].n])

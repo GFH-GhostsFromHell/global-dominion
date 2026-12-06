@@ -8,7 +8,7 @@ var day: int = 1
 var credits: int = 120
 var owner: Array = []
 var buildings: Dictionary = {}
-const FACILITIES = ["Farm","Factory","Power station","Gold mine","Oil refinery","Settlement"]
+const FACILITIES = ["Farm","Factory","Power station","Gold mine","Oil refinery","Settlement","Road"]
 const MAX_LEVEL = 5
 const DAY_SECONDS = 86400 # Legacy API retained for old saves and tests.
 const PLAY_DAY_SECONDS = 30.0
@@ -323,11 +323,12 @@ func economy_report() -> Dictionary:
 		var sector = int(sid)
 		if not owns(sector):
 			continue
-		farms += output_level(sector,"Farm")
-		factories += output_level(sector,"Factory")
+		var access = 1.0 + minf(0.5, output_level(sector,"Road") * 0.1)
+		farms += output_level(sector,"Farm") * access
+		factories += output_level(sector,"Factory") * access
 		power += output_level(sector,"Power station")
-		mines += output_level(sector,"Gold mine")
-		refineries += output_level(sector,"Oil refinery")
+		mines += output_level(sector,"Gold mine") * access
+		refineries += output_level(sector,"Oil refinery") * access
 		settlements += output_level(sector,"Settlement")
 	var capacity = 2 + int(power * 5) + int(research.Infrastructure) * 2
 	var demand = int(ceil(factories * 2 + refineries + settlements))
@@ -508,3 +509,18 @@ func step_play_day():
 		play_time += PLAY_DAY_SECONDS - play_progress
 	resolve(project_now())
 	play_progress = 0.0
+
+# Damage is attached to persistent regional facilities, not to a transient view.
+func damage_after_capture(sector: int):
+	if not valid_sector(sector):
+		return
+	var sid = str(sector)
+	var site = buildings.get(sid, {})
+	if site.is_empty():
+		return
+	if not damage.has(sid):
+		damage[sid] = {}
+	for kind in site:
+		if int(site[kind]) > 0:
+			damage[sid][kind] = maxi(0, condition(sector, kind) - 25)
+	record_event(sector, "Infrastructure damaged during transfer of control")

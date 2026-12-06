@@ -103,13 +103,21 @@ func refresh(site: Dictionary, formations: int, conditions: Dictionary = {}, lay
 				var q = p+Vector3((j%2)*1.2-0.6,height/2,floori(j/2.0)*1.2-0.6)
 				box(buildings_node,q,Vector3(0.85,height,0.85),Color("d1c4a7"))
 				box(buildings_node,q+Vector3(0,height/2,0),Vector3(0.95,0.14,0.95),Color("8b6351"))
+		elif kind == "Road":
+			box(buildings_node,p+Vector3(0,0.085,0),Vector3(3.6,0.09,1.3),Color("343b40"))
+			for j in range(3):
+				box(buildings_node,p+Vector3(-1.2+j*1.2,0.14,0),Vector3(0.6,0.015,0.06),Color("e2d5a1"))
+			for neighbor in [plot-6,plot+6]:
+				if assigned.get(neighbor,"") == "Road":
+					box(buildings_node,p+Vector3(0,0.085,signi(neighbor-plot)*1.0),Vector3(1.3,0.09,2),Color("343b40"))
 		elif kind == "Gold mine":
 			box(buildings_node,p+Vector3(0,0.06,0),Vector3(2.7,0.12,2.6),Color("aa9062"))
 			box(buildings_node,p+Vector3(-0.6,0.7,0),Vector3(0.6,1.4,0.6),Color("5a5350"))
 			box(buildings_node,p+Vector3(0.7,0.25,0.4),Vector3(1.2,0.5,0.9),Color("c7a85e"))
 		elif kind == "Oil refinery":
 			for j in range(3):
-				box(buildings_node,p+Vector3(-0.8+j*0.8,0.65,0),Vector3(0.55,1.3,0.55),Color("b3b9b7"))
+				cylinder(buildings_node,p+Vector3(-0.8+j*0.8,0.65,0),0.31,1.3,Color("b3b9b7"))
+				cylinder(buildings_node,p+Vector3(-0.8+j*0.8,1.34,0),0.34,0.08,Color("667d87"))
 			box(buildings_node,p+Vector3(0,0.2,0.8),Vector3(2.5,0.4,0.7),Color("687e88"))
 		elif kind == "Farm":
 			for j in range(5):
@@ -163,3 +171,18 @@ func _gui_input(event):
 			zoom_view(1.1)
 	elif event is InputEventMouseMotion and dragging:
 		orbit(event.relative.x*0.01)
+
+func cylinder(parent: Node3D, point: Vector3, radius: float, height: float, color: Color):
+	var item = MeshInstance3D.new()
+	var mesh = CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 12
+	item.mesh = mesh
+	var material = StandardMaterial3D.new()
+	material.albedo_color = color
+	material.metallic = 0.3
+	item.material_override = material
+	parent.add_child(item)
+	item.position = point

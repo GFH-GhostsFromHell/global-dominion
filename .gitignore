@@ -1,0 +1,7 @@
+.godot/
+dist/
+*.jks
+*.keystore
+*.p12
+*.pfx
+.env

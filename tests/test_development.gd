@@ -1,0 +1,32 @@
+extends SceneTree
+const Campaign = preload("res://scripts/campaign.gd")
+const Saves = preload("res://scripts/save_service.gd")
+func _initialize():
+	var data = JSON.parse_string(FileAccess.get_file_as_string("res://assets/world.json"))
+	var game = Campaign.new(data,0)
+	var s = game.home
+	assert(game.owns(s))
+	assert(game.build(s,"Gold mine"))
+	game.finish_projects(Time.get_unix_time_from_system()+61)
+	assert(game.output_level(s,"Gold mine") == 1.0)
+	assert(game.demo_disruption(s,"Gold mine"))
+	assert(game.output_level(s,"Gold mine") == 0.5)
+	assert(game.demo_disruption(s,"Gold mine"))
+	assert(game.output_level(s,"Gold mine") == 0.0)
+	assert(not game.demo_disruption(s,"Gold mine"))
+	assert(game.repair(s,"Gold mine"))
+	assert(not game.repair(s,"Gold mine"))
+	game.finish_projects(Time.get_unix_time_from_system()+31)
+	assert(game.output_level(s,"Gold mine") == 1.0)
+	var path = "user://ci-save-test-" + str(Time.get_ticks_usec()) + ".save"
+	game.day = 7
+	assert(Saves.save_campaign(game, path))
+	var copy = Campaign.new(data,0)
+	assert(Saves.restore_campaign(copy, path))
+	assert(copy.day == 7)
+	assert(copy.output_level(s,"Gold mine") == 1.0)
+	assert(copy.units == game.units)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	print("PASS: local development, disruption and repair")
+	print("PASS: local save and restore")
+	quit()

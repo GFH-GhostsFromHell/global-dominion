@@ -1,13 +1,11 @@
-# Global Dominion
+# Global Dominion 0.15 — Native release foundation
+Godot 4.4.1 project. Includes the previous native domestic-transfer tutorial, world data, simple recruitment and construction, plus a procedural 3D settlement preview and passive update checks. Select a territory, use 3D settlement, build a farm/factory/power station, and rotate or zoom the preview. The preview depicts completed facilities and local formation markers, not a fully interactive city editor or animated combat simulation. Test builds use the manual Resolve day control.
 
-Cross-platform grand strategy and nation-building game. Native Godot 4 project, targeting Windows and Android, with 24-hour campaign turns and continuous development.
+See BUILD.md for Windows EXE, optional Windows setup EXE, Android APK, signing, and update manifest configuration. This is an uncompiled source package; no live update endpoint, public release or multiplayer backend is included. The old browser prototype is not fully ported. Local state remains in memory and is not preserved on restart.
 
-## Development status
+## Version 0.15 — Regional development
+The strategic map stays 2D; the separate settlement viewer is lightweight 3D. Capitals start with level-2 settlements. Build/upgrade settlements, gold mines and oil refineries alongside existing facilities. Levels 1–5 change the settlement display; regional resource markers appear when zoomed in. This preview uses fictional resource locations and credits, not a full resource-chain model.
 
-Version 0.15 is a native prototype. The complete source and geographic assets are prepared separately and have not yet been imported into this repository. No Windows executable, Android APK, or multiplayer service is published yet.
+To test site condition: select an owned territory and an existing facility in the dropdown, then press **Test damage**. Each press lowers condition by 50 points, to a minimum of zero. Damaged facilities have reduced credit output where applicable; ruined sites remain on the map and appear as rubble in the settlement viewer. **Repair** costs 8 credits and completes in 30 seconds; construction costs 15 credits and takes 60 seconds. This is a local scripted disruption demonstration, not a live battle system. Native capture, AI, network multiplayer and persistent saves are not yet implemented. The 3D viewer displays at most 16 plots.
 
-## Source import
-
-Extract `Global_Dominion_GitHub_Ready_015.zip` and upload its contents at the repository root, preserving `assets/`, `scripts/`, `tests/`, and `.github/workflows/`. The Godot `project.godot` file must be at the root.
-
-The included GitHub Actions build workflow produces preview binaries and a Windows installer. Stable Android releases require a persistent signing key; do not commit signing keys or credentials. Preview APKs are not guaranteed to support upgrades.
+Version 0.15 retains Windows and Android export presets and launch/periodic/manual update checks. The manifest URL is not configured; there is no published update service. Godot/export templates were unavailable in the authoring environment, so this source has not been compiled or play-tested. Run the data check with `python tests/check_data.py`; run the optional gameplay smoke test with `godot --headless --path . --script res://tests/test_development.gd` after installing Godot 4.3.

@@ -1,0 +1,7 @@
+# GitHub builds
+
+Create a separate repository named `global-dominion` (public only if you want unauthenticated update downloads). Push these project files including `.github/workflows/build.yml` to `main`. GitHub Actions builds a Windows executable, an Inno Setup installation wizard, and a preview APK automatically. Download the `native-binaries` and `windows-installer` artifacts from a successful run. No local Godot installation is required. Preview APKs are signed with an ephemeral CI key and use a separate package ID; they may need uninstalling before the next preview. They are not the final release channel.
+
+For persistent Android releases, configure Actions secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASSWORD with a single backed-up signing key. Do not commit keys. Run the workflow manually with publish=true on main to create a **draft** release with signed APK, unsigned Windows installer, portable executable, SHA256SUMS and update manifest. Test fresh installs and upgrades before publishing the draft. A publicly accessible release is required for the unauthenticated in-game update manifest. Private repositories need a separate public update endpoint. Version/build numbers must increase before each new release; publish only after testing. Windows code signing is not configured. Existing local campaigns are not yet durable across application restarts.
+
+This workflow has not run yet. Native compilation and device testing are outstanding.

@@ -1,0 +1,248 @@
+extends Control
+signal changed
+signal notice(message: String)
+var game
+var texture: Texture2D = preload("res://assets/relief.jpg")
+var shapes: Array = []
+var selected: int = -1
+var unit: int = -1
+var zoom: float = 1.0
+var center: Vector2 = Vector2(450,210)
+var dragging: bool = false
+var down: Vector2
+var last: Vector2
+var drag_unit: int = -1
+var dragged: bool = false
+var touch_points: Dictionary = {}
+var pinch: bool = false
+var political: bool = true
+var label_font = ThemeDB.fallback_font
+func setup(campaign):
+	game = campaign
+	selected = game.home
+	for s in game.world.sectors:
+		var parts: Array = []
+		for raw in s.polys:
+			var p = PackedVector2Array()
+			for xy in raw:
+				p.append(Vector2(float(xy[0]),float(xy[1])))
+			parts.append(p)
+		shapes.append(parts)
+	focus_home()
+func fit_scale() -> float:
+	return maxf(0.01,minf(size.x/900.0,size.y/450.0))
+func scale_factor() -> float:
+	return fit_scale()*zoom
+func screen(p: Vector2) -> Vector2:
+	return (p-center)*scale_factor()+size*0.5
+func map_pos(p: Vector2) -> Vector2:
+	return (p-size*0.5)/scale_factor()+center
+func position_of(id: int) -> Vector2:
+	var xy = game.world.sectors[id].xy
+	return Vector2(float(xy[0]),float(xy[1]))
+func focus_home():
+	if game.home >= 0:
+		center = position_of(game.home)
+		zoom = 5.0
+	queue_redraw()
+func focus_world():
+	center = Vector2(450,210)
+	zoom = 1.0
+	queue_redraw()
+func zoom_at(p: Vector2, factor: float):
+	var anchor = map_pos(p)
+	zoom = clampf(zoom*factor,0.8,45.0)
+	center = anchor-(p-size*0.5)/scale_factor()
+	queue_redraw()
+func sector_at(p: Vector2) -> int:
+	var point = map_pos(p)
+	for i in range(shapes.size()-1,-1,-1):
+		for poly in shapes[i]:
+			if Geometry2D.is_point_in_polygon(point,poly):
+				return i
+	return -1
+func unit_at(p: Vector2) -> int:
+	for id in game.units:
+		if screen(position_of(int(game.units[id].sector))).distance_to(p) <= 22:
+			return int(id)
+	return -1
+func _draw():
+	if game == null:
+		return
+	draw_rect(Rect2(Vector2.ZERO,size),Color("172d39"))
+	draw_texture_rect(texture,Rect2(screen(Vector2(0,-15)),Vector2(900,450)*scale_factor()),false)
+	for i in range(shapes.size()):
+		var own = int(game.owner[i]) == game.nation
+		var color = Color.from_hsv(fmod(float(game.owner[i])*0.618,1.0),0.35,0.74,0.37) if political else Color(0,0,0,0)
+		if own and political:
+			color = Color(0.28,0.72,0.47,0.48)
+		for poly in shapes[i]:
+			var points = PackedVector2Array()
+			var bounds = Rect2(screen(poly[0]),Vector2.ZERO)
+			for p in poly:
+				var q = screen(p)
+				points.append(q)
+				bounds = bounds.expand(q)
+			if not bounds.intersects(Rect2(Vector2.ZERO,size)):
+				continue
+			if political:
+				draw_colored_polygon(points,color)
+			points.append(points[0])
+			draw_polyline(points,Color("e3c783") if i == selected else Color(0.09,0.16,0.15,0.62),2.5 if i == selected else 0.8,true)
+	if zoom >= 3.0:
+		var labels: Array[Rect2] = []
+		for c in game.world.places:
+			var p = screen(Vector2(float(c[1]),float(c[2])))
+			if not Rect2(Vector2(0,0),size).has_point(p):
+				continue
+			var t = str(c[0]); var bounds = Rect2(p+Vector2(4,-13),Vector2(t.length()*7+5,16))
+			var overlaps = false
+			for previous in labels:
+				if previous.intersects(bounds):
+					overlaps = true
+					break
+			if overlaps:
+				continue
+			labels.append(bounds)
+			draw_circle(p,2.5,Color("eee1bf"))
+			draw_string(label_font,p+Vector2(5,0),t,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("f1ead7"))
+	else:
+		for n in game.world.nations:
+			var p = screen(Vector2(float(n.xy[0]),float(n.xy[1])))
+			if str(n.iso) in ["CAN","USA","BRA","RUS","CHN","AUS","IND","ZAF","DZA"]:
+				draw_string(label_font,p,str(n.n).to_upper(),HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("f2e7ca"))
+	# Map-level development markers: no world-scale 3D meshes.
+	for sid in game.buildings:
+		var p = screen(position_of(int(sid)))
+		if not Rect2(Vector2.ZERO,size).grow(30).has_point(p):
+			continue
+		var site = game.buildings[sid]
+		if site.has("Settlement"):
+			var level = int(site["Settlement"])
+			var town_color = Color("d7c9a1") if game.condition(int(sid),"Settlement") > 0 else Color("775e55")
+			for i in range(level):
+				var offset = Vector2((i%3)*4-6,-18-floori(i/3.0)*5)
+				draw_rect(Rect2(p+offset,Vector2(3,4+i%2)),town_color)
+		if zoom >= 3.0:
+			var slot = 0
+			for kind in ["Gold mine","Oil refinery","Farm","Factory","Power station"]:
+				if not site.has(kind):
+					continue
+				var q = p+Vector2(16+slot*16,15)
+				var c = Color("d6b55d") if kind == "Gold mine" else (Color("8fb7c5") if kind == "Oil refinery" else Color("a5bf93"))
+				var health = game.condition(int(sid),kind)
+				draw_circle(q,7,Color("23383a"))
+				draw_arc(q,7,0,TAU,16,c if health == 100 else Color("db8069"),1.6,true)
+				var glyph = {"Gold mine":"G","Oil refinery":"O","Farm":"F","Factory":"I","Power station":"P"}[kind]
+				draw_string(label_font,q+Vector2(-4,4),glyph if health > 0 else "×",HORIZONTAL_ALIGNMENT_LEFT,-1,11,c)
+				slot += 1
+	for id in game.orders:
+		if game.units.has(id):
+			draw_order(screen(position_of(int(game.units[id].sector))),screen(position_of(int(game.orders[id]))),Color("96d4ed"))
+	if dragging and dragged and drag_unit >= 0 and game.units.has(drag_unit):
+		draw_order(screen(position_of(int(game.units[drag_unit].sector))),last,Color("e8c67d"))
+	for id in game.units:
+		var p = screen(position_of(int(game.units[id].sector)))
+		var rect = Rect2(p-Vector2(19,13),Vector2(38,26))
+		draw_rect(rect,Color("203f35"))
+		draw_rect(rect,Color("ffda89") if id == unit else Color("a4c7ac"),false,2)
+		draw_string(label_font,p+Vector2(-12,5),"× %02d" % id,HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color.WHITE)
+func draw_order(a: Vector2,b: Vector2,c: Color):
+	if a.distance_to(b)<1.0:
+		return
+	draw_line(a,b,c,3.5,true)
+	var direction = (b-a).normalized()
+	var side = direction.orthogonal()
+	draw_colored_polygon(PackedVector2Array([b,b-direction*12+side*6,b-direction*12-side*6]),c)
+func begin(p: Vector2):
+	dragging = true
+	dragged = false
+	down = p
+	last = p
+	drag_unit = unit_at(p)
+func move(p: Vector2):
+	if not dragging:
+		return
+	if down.distance_to(p)>7:
+		dragged = true
+	if dragged and drag_unit < 0:
+		center -= (p-last)/scale_factor()
+	last = p
+	queue_redraw()
+func finish(p: Vector2):
+	if not dragging:
+		return
+	if dragged and drag_unit >= 0:
+		unit = drag_unit
+		var target = sector_at(p)
+		if game.queue_move(unit,target):
+			notice.emit("Transfer queued. Resolve day to execute.")
+		else:
+			notice.emit("Choose an owned sector for this preview.")
+	elif not dragged:
+		var hit = unit_at(p)
+		if hit >= 0:
+			unit = hit
+			selected = int(game.units[hit].sector)
+		else:
+			var target = sector_at(p)
+			if target >= 0:
+				selected = target
+				if unit >= 0 and game.owns(target):
+					game.queue_move(unit,target)
+					notice.emit("Transfer queued. Tap Cancel to clear selection and order.")
+	dragging = false
+	drag_unit = -1
+	changed.emit()
+	queue_redraw()
+func _gui_input(event):
+	if game == null:
+		return
+	if (event is InputEventMouseButton or event is InputEventMouseMotion) and event.device == -1:
+		accept_event()
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			touch_points[event.index] = event.position
+			if touch_points.size() == 1 and not pinch:
+				begin(event.position)
+			else:
+				pinch = true
+				dragging = false
+		else:
+			if not pinch:
+				finish(event.position)
+			touch_points.erase(event.index)
+			if touch_points.is_empty():
+				pinch = false
+		accept_event()
+	elif event is InputEventScreenDrag:
+		if touch_points.has(event.index):
+			var old = touch_points.values()
+			# Capture scalar distance before replacing the touch position.
+			var distance = old[0].distance_to(old[1]) if old.size() >= 2 else 0.0
+			touch_points[event.index] = event.position
+			var points = touch_points.values()
+			if points.size() >= 2 and distance > 0.1:
+				zoom_at((points[0]+points[1])*0.5,points[0].distance_to(points[1])/distance)
+			elif not pinch:
+				move(event.position)
+		accept_event()
+	elif event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
+			zoom_at(event.position,1.2)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
+			zoom_at(event.position,1.0/1.2)
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				begin(event.position)
+			else:
+				finish(event.position)
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			unit = -1
+			changed.emit()
+			queue_redraw()
+		accept_event()
+	elif event is InputEventMouseMotion and dragging:
+		move(event.position)
+		accept_event()

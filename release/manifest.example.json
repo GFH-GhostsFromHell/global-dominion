@@ -1,0 +1,4 @@
+{
+  "windows": {"build": 15, "version": "0.15.0", "url": "https://example.invalid/GlobalDominion-Setup.exe"},
+  "android": {"build": 15, "version": "0.15.0", "url": "https://example.invalid/GlobalDominion.apk"}
+}

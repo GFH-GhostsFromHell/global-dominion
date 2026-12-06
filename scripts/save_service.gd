@@ -107,6 +107,16 @@ static func valid_campaign_extension(game, state: Dictionary) -> bool:
 				return false
 			if field == "research" and value > game.RESEARCH[key].size():
 				return false
+	if state.has("city_plots"):
+		for sid in state.city_plots:
+			if not sid is String or not sid.is_valid_int() or not valid_sector(game, int(sid)):
+				return false
+			var layout = state.city_plots[sid]
+			if not layout is Dictionary or layout.size() > game.CITY_PLOT_COUNT:
+				return false
+			for plot in layout:
+				if not plot is int or plot < 0 or plot >= game.CITY_PLOT_COUNT or layout[plot] not in game.FACILITIES:
+					return false
 	if state.has("wars"):
 		for rival in state.wars:
 			if not valid_rival(game, rival):

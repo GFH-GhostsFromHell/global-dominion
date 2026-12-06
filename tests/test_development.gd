@@ -33,6 +33,8 @@ func _initialize():
 	print("PASS: turn clock, economy, diplomacy, research, transfers and save upgrades")
 	verify_complete_campaign()
 	print("PASS: production, formation training, rival response, occupation, replay and campaign outcomes")
+	verify_city_plots(data)
+	print("PASS: persistent city plot construction")
 	quit()
 
 func verify_campaign_loop():
@@ -146,3 +148,23 @@ func verify_complete_campaign():
 	defense.resolve(500)
 	assert(defense.controller(0) == 1 and defense.ended)
 	assert(str(defense.scenario.result).begins_with("Defeat"))
+
+func verify_city_plots(world: Dictionary):
+	var game = Campaign.new(world, 0)
+	var sector = game.home
+	var layout = game.city_layout(sector)
+	assert(not layout.has(35))
+	assert(game.build_on_plot(sector, "Factory", 35))
+	assert(not game.build_on_plot(sector, "Farm", 35))
+	assert(not game.build_on_plot(sector, "Farm", 36))
+	assert(game.city_layout(sector)[35] == "Factory")
+	assert(game.output_level(sector, "Factory") == 0.0)
+	var path = "user://city-plot-test-%d.save" % Time.get_ticks_usec()
+	assert(Saves.save_campaign(game, path))
+	var loaded = Campaign.new(world, 0)
+	assert(Saves.restore_campaign(loaded, path))
+	assert(loaded.city_layout(sector)[35] == "Factory")
+	loaded.finish_projects(Time.get_unix_time_from_system()+120)
+	assert(loaded.output_level(sector, "Factory") == 1.0)
+	assert(loaded.city_layout(sector)[35] == "Factory")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

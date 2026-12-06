@@ -155,9 +155,10 @@ jobs:
           tag="v$version"
           export version build tag
           python3 - <<'PY'
-          import json, os
+          import hashlib, json, os
+          from pathlib import Path
           base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['tag']}"
-          data = {p: {'version':os.environ['version'], 'build':int(os.environ['build']), 'url':base+'/'+name} for p,name in [('windows','GlobalDominion-Setup.exe'),('android','GlobalDominion.apk')]}
+          data = {p: {'version':os.environ['version'], 'build':int(os.environ['build']), 'url':base+'/'+name, 'sha256':hashlib.sha256(Path('dist',name).read_bytes()).hexdigest()} for p,name in [('windows','GlobalDominion-Setup.exe'),('android','GlobalDominion.apk')]}
           with open('dist/manifest.json','w') as f: json.dump(data,f,indent=2)
           PY
           (cd dist && sha256sum GlobalDominion.exe GlobalDominion-Setup.exe GlobalDominion.apk manifest.json > SHA256SUMS.txt)

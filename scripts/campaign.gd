@@ -10,7 +10,9 @@ var owner: Array = []
 var buildings: Dictionary = {}
 const FACILITIES = ["Farm","Factory","Power station","Gold mine","Oil refinery","Settlement"]
 const MAX_LEVEL = 5
-const DAY_SECONDS = 86400
+const DAY_SECONDS = 86400 # Legacy API retained for old saves and tests.
+const PLAY_DAY_SECONDS = 30.0
+const PLAY_SPEEDS = [0, 1, 2, 3, 5]
 const MAX_OFFLINE_DAYS = 30
 const RESOURCES = ["Food", "Fuel", "Materials"]
 const MARKET_PRICE = {"Food": 2, "Fuel": 4, "Materials": 5}
@@ -25,8 +27,11 @@ const SAVED_CAMPAIGN_FIELDS = {
 	"partners": TYPE_DICTIONARY, "wars": TYPE_ARRAY, "occupations": TYPE_DICTIONARY, "rival_guard": TYPE_DICTIONARY,
 	"equipment": TYPE_DICTIONARY, "templates": TYPE_ARRAY, "replay": TYPE_ARRAY, "scenario": TYPE_DICTIONARY,
 	"ended": TYPE_BOOL, "city_plots": TYPE_DICTIONARY,
+	"play_speed": TYPE_INT, "play_progress": TYPE_FLOAT,
 }
 var next_turn_at: float = 0
+var play_speed: int = 0
+var play_progress: float = 0.0
 var stockpiles: Dictionary = {"Food": 18, "Fuel": 10, "Materials": 12}
 var market_stock: Dictionary = {"Food": 60, "Fuel": 40, "Materials": 40}
 var research: Dictionary = {"Industry": 0, "Infrastructure": 0, "Economy": 0}
@@ -455,3 +460,27 @@ func build_on_plot(sector: int, kind: String, plot: int) -> bool:
 	layout[plot] = kind
 	city_plots[str(sector)] = layout
 	return true
+
+# Interactive clock deliberately never simulates time while the application is closed.
+# Legacy wall-clock methods remain available for compatibility with existing saves.
+func set_play_speed(speed: int) -> bool:
+	if speed not in PLAY_SPEEDS:
+		return false
+	play_speed = speed
+	return true
+
+func advance_play(delta: float, now: float) -> bool:
+	if ended or play_speed == 0 or not is_finite(delta) or delta <= 0:
+		return false
+	play_progress += minf(delta, 2.0) * play_speed
+	var resolved = false
+	while play_progress >= PLAY_DAY_SECONDS and not ended:
+		play_progress -= PLAY_DAY_SECONDS
+		resolve(now)
+		resolved = true
+	if ended:
+		play_progress = 0.0
+	return resolved
+
+func play_remaining() -> int:
+	return ceili((PLAY_DAY_SECONDS - play_progress) / maxi(1, play_speed))

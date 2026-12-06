@@ -35,6 +35,8 @@ func _initialize():
 	print("PASS: production, formation training, rival response, occupation, replay and campaign outcomes")
 	verify_city_plots(data)
 	print("PASS: persistent city plot construction")
+	verify_interactive_clock(data)
+	print("PASS: interactive campaign clock and save migration")
 	quit()
 
 func verify_campaign_loop():
@@ -167,4 +169,26 @@ func verify_city_plots(world: Dictionary):
 	loaded.finish_projects(Time.get_unix_time_from_system()+120)
 	assert(loaded.output_level(sector, "Factory") == 1.0)
 	assert(loaded.city_layout(sector)[35] == "Factory")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func verify_interactive_clock(world: Dictionary):
+	var game = Campaign.new(world, 0)
+	assert(not game.advance_play(100.0, 1000.0))
+	assert(game.day == 1 and game.play_progress == 0.0)
+	assert(not game.set_play_speed(4))
+	assert(game.set_play_speed(5))
+	for _i in range(5):
+		assert(not game.advance_play(1.0, 1000.0))
+	assert(game.play_progress == 25.0)
+	assert(game.set_play_speed(0))
+	assert(not game.advance_play(2.0, 1000.0))
+	assert(game.play_progress == 25.0)
+	var path = "user://clock-test-%d.save" % Time.get_ticks_usec()
+	assert(Saves.save_campaign(game, path))
+	var restored = Campaign.new(world, 0)
+	assert(Saves.restore_campaign(restored, path))
+	assert(restored.play_progress == 25.0 and restored.play_speed == 0)
+	assert(restored.set_play_speed(5))
+	assert(restored.advance_play(1.0, 1001.0))
+	assert(restored.day == 2 and restored.play_progress == 0.0)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

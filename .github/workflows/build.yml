@@ -69,6 +69,7 @@ jobs:
           grep -F 'PASS: turn clock, economy, diplomacy, research, transfers and save upgrades' /tmp/test.log
           grep -F 'PASS: production, formation training, rival response, occupation, replay and campaign outcomes' /tmp/test.log
           grep -F 'PASS: persistent city plot construction' /tmp/test.log
+          grep -F 'PASS: interactive campaign clock and save migration' /tmp/test.log
           timeout 60 godot --headless --path . --quit-after 30 2>&1 | tee /tmp/startup.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/startup.log; then exit 1; fi
           if grep -E 'SCRIPT ERROR|Parse Error' /tmp/test.log; then exit 1; fi

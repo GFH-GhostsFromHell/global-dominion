@@ -3,6 +3,8 @@ const Campaign = preload("res://scripts/campaign.gd")
 const CampaignPanel = preload("res://scripts/campaign_panel.gd")
 var campaign_panel
 var turn_label: Label
+var speed_picker: OptionButton
+var last_tick_usec: int = 0
 var end_day_button: Button
 var conflict_button: Button
 var conflict_confirmation: ConfirmationDialog
@@ -70,7 +72,7 @@ func _ready():
 		selected_nation = tutorial_id
 	game = Campaign.new(data, selected_nation)
 	Saves.restore_campaign(game, campaign_path())
-	game.advance_to(Time.get_unix_time_from_system())
+	game.play_speed = 0
 	var theme_custom = Theme.new()
 	theme_custom.default_font_size = 17
 	for type in ["Button","OptionButton"]:
@@ -111,7 +113,16 @@ func _ready():
 	button(top,"Campaign",func(): campaign_panel.show_campaign())
 	button(top,"Switch nation",open_nation_picker)
 	button(top,"New campaign",func(): restart_confirmation.popup_centered(Vector2i(420, 150)))
-	end_day_button = button(top,"End day",end_day)
+	end_day_button = button(top,"Step day",end_day)
+	speed_picker = OptionButton.new()
+	speed_picker.custom_minimum_size = Vector2(110, 44)
+	for speed in Campaign.PLAY_SPEEDS:
+		speed_picker.add_item("Paused" if speed == 0 else "%d× speed" % speed, speed)
+	top.add_child(speed_picker)
+	speed_picker.item_selected.connect(func(_index):
+		game.set_play_speed(speed_picker.get_selected_id())
+		last_tick_usec = Time.get_ticks_usec()
+		refresh())
 	replay_button = button(top,"Map replay",toggle_replay)
 	turn_label = Label.new()
 	top.add_child(turn_label)
@@ -280,9 +291,16 @@ func _ready():
 		Saves.save_campaign(game, campaign_path())
 		refresh())
 	tick = Timer.new()
-	tick.wait_time = 1
+	tick.wait_time = 0.5
+	last_tick_usec = Time.get_ticks_usec()
 	tick.timeout.connect(func():
-		game.advance_to(Time.get_unix_time_from_system())
+		var now_ticks = Time.get_ticks_usec()
+		var elapsed = float(now_ticks - last_tick_usec) / 1000000.0
+		last_tick_usec = now_ticks
+		if map.replay_index < 0:
+			var now = Time.get_unix_time_from_system()
+			game.advance_play(elapsed, now)
+			game.finish_projects(now)
 		if campaign_panel.visible:
 			campaign_panel.refresh()
 		refresh()
@@ -337,7 +355,7 @@ func switch_nation():
 		return
 	game = Campaign.new(game.world, next_nation)
 	Saves.restore_campaign(game, campaign_path())
-	game.advance_to(Time.get_unix_time_from_system())
+	game.play_speed = 0
 	map.setup(game)
 	stop_replay_playback()
 	replay_bar.hide()
@@ -400,6 +418,7 @@ func end_day():
 	if game.ended or map.replay_index >= 0:
 		return
 	game.resolve()
+	game.play_progress = 0.0
 	Saves.save_campaign(game, campaign_path())
 	refresh()
 func refresh():
@@ -412,8 +431,11 @@ func refresh():
 		replay_play.disabled = game.replay.size() < 2
 		var frame = game.replay[map.replay_index]
 		replay_caption.text = "Recorded day %d · %d/%d" % [frame.day, map.replay_index + 1, game.replay.size()]
-	var remaining = maxi(0, ceili(game.next_turn_at - Time.get_unix_time_from_system()))
-	turn_label.text = "Campaign completed" if game.ended else "Next turn in %02d:%02d:%02d" % [floori(remaining / 3600.0), floori(remaining / 60.0) % 60, remaining % 60]
+	speed_picker.disabled = replaying or game.ended
+	var speed_index = Campaign.PLAY_SPEEDS.find(game.play_speed)
+	if speed_picker.selected != speed_index:
+		speed_picker.select(speed_index)
+	turn_label.text = "Campaign completed" if game.ended else ("Paused · step or choose speed" if game.play_speed == 0 else "Next day in %ds" % game.play_remaining())
 	headline.text = "%s   |   DAY %d   |   CREDITS %d" % [game.world.nations[game.nation].n.to_upper(),game.day,game.credits]
 	var s = map.selected
 	var name = "Select territory"

@@ -6,7 +6,7 @@ Do not call the game complete until integrated play and platform release gates p
 - [ ] National and regional economy: industrial inputs, utilities, logistics, trade, population, shortages.
 - [ ] Warfare: frontlines, unit readiness, supply, infrastructure damage, occupation and retreat.
 - [ ] AI: independent national budgets, production, diplomacy and strategic goals.
-- [ ] Cities: first road construction and output bonus implemented; capture damage and repair linked to city state, CI pending; utilities, individual buildings, upgrades, readable 3D presentation, campaign integration.
+- [ ] Cities: first road construction and output bonus implemented; capture damage and repair linked to city state, CI passed; utilities, individual buildings, upgrades, readable 3D presentation, campaign integration.
 - [ ] Presentation: original assets, terrain, unit models, responsive interface, sound.
 - [ ] Campaign acceptance: long gameplay, meaningful progression, missions, save migration and regression coverage.
 - [ ] Release: tested Windows installer, persistent signed Android APK, matching gameplay, verified update manifests and upgrade path.

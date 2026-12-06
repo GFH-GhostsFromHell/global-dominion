@@ -43,6 +43,8 @@ func _initialize():
 	print("PASS: regional infrastructure and capture damage")
 	verify_objectives(data)
 	print("PASS: campaign objectives and regional dashboard")
+	verify_frontier_priority()
+	print("PASS: rival frontier prioritization")
 	quit()
 
 func verify_campaign_loop():
@@ -269,3 +271,15 @@ func verify_objectives(world: Dictionary):
 	assert("roads" in restored.claimed_objectives)
 	assert(not restored.claim_objective("roads"))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func verify_frontier_priority():
+	var world = {"nations":[{"n":"Aurora"},{"n":"Boreal"}],"sectors":[
+		{"id":0,"n":"Capital","nation":0,"capital":true,"adj":[1,2]},
+		{"id":1,"n":"Industry","nation":0,"capital":false,"adj":[0,2]},
+		{"id":2,"n":"Rival","nation":1,"capital":true,"adj":[0,1]}]}
+	var game = Campaign.new(world,0)
+	game.rival_guard[2] = 9
+	game.units[1].groups = {"Line":4}
+	assert(game.Conflict.choose_frontier(game,[[2,0],[2,1]],1) == [2,1])
+	game.units[1].sector = 1
+	assert(game.Conflict.choose_frontier(game,[[2,0],[2,1]],1) == [2,0])

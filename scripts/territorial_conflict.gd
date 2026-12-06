@@ -118,7 +118,7 @@ static func run_rivals(game):
 					candidates.append([sector, neighbor])
 		if candidates.is_empty():
 			continue
-		var pair = candidates[(game.day + int(faction)) % candidates.size()]
+		var pair = choose_frontier(game, candidates, int(faction))
 		var source = int(pair[0])
 		var target = int(pair[1])
 		var guard = mini(12, rival_strength(game, source) + 1)
@@ -156,3 +156,27 @@ static func advance_occupations(game):
 			game.owner[sector] = int(entry.nation)
 			game.occupations.erase(sector)
 			game.record_event(sector, "%s joined %s after %d turns of occupation" % [game.world.sectors[sector].n, game.world.nations[entry.nation].n, OCCUPATION_TURNS])
+
+# Prefer attainable, valuable objectives rather than rotating blindly across the frontier.
+static func choose_frontier(game, candidates: Array, faction: int) -> Array:
+	var best: Array = candidates[0]
+	var best_score = -INF
+	for pair in candidates:
+		var source = int(pair[0])
+		var target = int(pair[1])
+		var defense = player_strength(game,target) + (2 if game.world.sectors[target].capital else 0)
+		var guard = mini(12,rival_strength(game,source)+1)
+		var value = 0.0
+		for kind in game.buildings.get(str(target),{}):
+			value += game.output_level(target,kind)
+		var score = float(guard-defense)*4.0 + minf(value,8.0)
+		if game.world.sectors[target].capital:
+			score += 3.0
+		if guard < defense+3:
+			score -= 20.0
+		# Stable tie breaking rotates equally attractive objectives.
+		score += float((game.day+source+target+faction)%7)*0.01
+		if score > best_score:
+			best_score = score
+			best = pair
+	return best

@@ -5,7 +5,7 @@ Do not call the game complete until integrated play and platform release gates p
 - [ ] Strategic simulation: interactive clock and save migration (CI passed in v0.19.0), pause, speed; unified construction/research/production/training timing passed CI; eight optional progression objectives and one-time rewards added; regression CI passed; full sandbox and campaign balance outstanding.
 - [ ] National and regional economy: industrial inputs, utilities, logistics, trade, population, shortages.
 - [ ] Warfare: frontlines, unit readiness, supply, infrastructure damage, occupation and retreat.
-- [ ] AI: independent national budgets, production, diplomacy and strategic goals.
+- [ ] AI: frontier selection now prioritizes attainable valuable regions (regression pending); independent national budgets, production, diplomacy and strategic goals.
 - [ ] Cities: first road construction and output bonus implemented; capture damage and repair linked to city state, CI passed; utilities, individual buildings, upgrades, readable 3D presentation, campaign integration.
 - [ ] Presentation: industry/military map modes, stacked formation counters, resource HUD, region dashboard and detailed procedural city assets implemented; headless startup and installer upgrade from 0.15.1 passed; visual playtest, polished original art, terrain, responsive interface and sound outstanding.
 - [ ] Campaign acceptance: long gameplay, meaningful progression, missions, save migration and regression coverage.

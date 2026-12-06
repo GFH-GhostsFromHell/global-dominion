@@ -27,11 +27,12 @@ const SAVED_CAMPAIGN_FIELDS = {
 	"partners": TYPE_DICTIONARY, "wars": TYPE_ARRAY, "occupations": TYPE_DICTIONARY, "rival_guard": TYPE_DICTIONARY,
 	"equipment": TYPE_DICTIONARY, "templates": TYPE_ARRAY, "replay": TYPE_ARRAY, "scenario": TYPE_DICTIONARY,
 	"ended": TYPE_BOOL, "city_plots": TYPE_DICTIONARY,
-	"play_speed": TYPE_INT, "play_progress": TYPE_FLOAT,
+	"play_speed": TYPE_INT, "play_progress": TYPE_FLOAT, "play_time": TYPE_FLOAT,
 }
 var next_turn_at: float = 0
 var play_speed: int = 0
 var play_progress: float = 0.0
+var play_time: float = 0.0
 var stockpiles: Dictionary = {"Food": 18, "Fuel": 10, "Materials": 12}
 var market_stock: Dictionary = {"Food": 60, "Fuel": 40, "Materials": 40}
 var research: Dictionary = {"Industry": 0, "Infrastructure": 0, "Economy": 0}
@@ -175,7 +176,7 @@ func build(sector: int, kind: String) -> bool:
 		return false
 	credits -= 15
 	stockpiles.Materials -= 2
-	projects.append({"sector":sector,"kind":kind,"due":Time.get_unix_time_from_system() + 60.0 / (1.0 + int(research.Infrastructure) * 0.15)})
+	projects.append({"sector":sector,"kind":kind,"due":project_now() + 60.0 / (1.0 + int(research.Infrastructure) * 0.15)})
 	return true
 func condition(sector: int, kind: String) -> int:
 	return int(damage.get(str(sector),{}).get(kind,100))
@@ -205,7 +206,7 @@ func repair(sector: int, kind: String) -> bool:
 		if int(project.get("sector", -1)) == sector and project.get("kind", "") == kind and project.get("repair",false):
 			return false
 	credits -= 8
-	projects.append({"sector":sector,"kind":kind,"repair":true,"due":Time.get_unix_time_from_system()+30})
+	projects.append({"sector":sector,"kind":kind,"repair":true,"due":project_now()+30})
 	return true
 func finish_projects(now: float):
 	if ended:
@@ -472,7 +473,12 @@ func set_play_speed(speed: int) -> bool:
 func advance_play(delta: float, now: float) -> bool:
 	if ended or play_speed == 0 or not is_finite(delta) or delta <= 0:
 		return false
-	play_progress += minf(delta, 2.0) * play_speed
+	var elapsed = minf(delta, 2.0) * play_speed
+	if play_time > 0.0:
+		play_time += elapsed
+		now = play_time
+		finish_projects(now)
+	play_progress += elapsed
 	var resolved = false
 	while play_progress >= PLAY_DAY_SECONDS and not ended:
 		play_progress -= PLAY_DAY_SECONDS
@@ -484,3 +490,21 @@ func advance_play(delta: float, now: float) -> bool:
 
 func play_remaining() -> int:
 	return ceili((PLAY_DAY_SECONDS - play_progress) / maxi(1, play_speed))
+
+# Store an absolute simulation timestamp so old wall-clock due dates remain readable.
+# Once enabled, no project progresses while paused or the game is closed.
+func enable_play_clock(now: float):
+	if play_time <= 0.0:
+		play_time = maxf(1.0, now)
+	play_speed = 0
+
+func project_now() -> float:
+	return play_time if play_time > 0.0 else Time.get_unix_time_from_system()
+
+func step_play_day():
+	if ended:
+		return
+	if play_time > 0.0:
+		play_time += PLAY_DAY_SECONDS - play_progress
+	resolve(project_now())
+	play_progress = 0.0

@@ -2,7 +2,7 @@
 
 Do not call the game complete until integrated play and platform release gates pass.
 
-- [ ] Strategic simulation: interactive clock (implemented in current batch; CI pending), pause, speed, coherent construction/research timing, full sandbox.
+- [ ] Strategic simulation: interactive clock and save migration (CI passed in v0.19.0), pause, speed; unified construction/research/production/training timing implemented, CI pending; full sandbox and campaign balance outstanding.
 - [ ] National and regional economy: industrial inputs, utilities, logistics, trade, population, shortages.
 - [ ] Warfare: frontlines, unit readiness, supply, infrastructure damage, occupation and retreat.
 - [ ] AI: independent national budgets, production, diplomacy and strategic goals.

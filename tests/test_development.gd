@@ -37,6 +37,8 @@ func _initialize():
 	print("PASS: persistent city plot construction")
 	verify_interactive_clock(data)
 	print("PASS: interactive campaign clock and save migration")
+	verify_project_clock(data)
+	print("PASS: unified campaign project clock")
 	quit()
 
 func verify_campaign_loop():
@@ -191,4 +193,30 @@ func verify_interactive_clock(world: Dictionary):
 	assert(restored.set_play_speed(5))
 	assert(restored.advance_play(1.0, 1001.0))
 	assert(restored.day == 2 and restored.play_progress == 0.0)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func verify_project_clock(world: Dictionary):
+	var game = Campaign.new(world, 0)
+	game.enable_play_clock(1000.0)
+	var sector = game.home
+	assert(game.build(sector, "Factory"))
+	assert(game.projects[0].due == 1060.0)
+	assert(not game.advance_play(2.0, 5000.0))
+	assert(game.project_now() == 1000.0)
+	assert(game.set_play_speed(5))
+	for _i in range(5):
+		game.advance_play(2.0, 5000.0)
+	assert(game.project_now() == 1050.0)
+	assert(game.output_level(sector, "Factory") == 0.0)
+	var path = "user://project-clock-%d.save" % Time.get_ticks_usec()
+	assert(Saves.save_campaign(game, path))
+	var loaded = Campaign.new(world, 0)
+	assert(Saves.restore_campaign(loaded, path))
+	loaded.enable_play_clock(9000.0)
+	assert(loaded.project_now() == 1050.0 and loaded.play_speed == 0)
+	loaded.step_play_day()
+	assert(loaded.project_now() == 1060.0)
+	assert(loaded.output_level(sector, "Factory") == 1.0)
+	assert(loaded.start_research("Industry", loaded.project_now()))
+	assert(loaded.active_research().due == 1150.0)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

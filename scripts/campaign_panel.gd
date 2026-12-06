@@ -72,7 +72,7 @@ func setup(campaign):
 	research_summary = paragraph(technology)
 	for branch in game.RESEARCH:
 		research_buttons[branch] = action(technology, branch, func():
-			if game.start_research(branch, Time.get_unix_time_from_system()):
+			if game.start_research(branch, game.project_now()):
 				updated.emit()
 			refresh())
 	var operations = add_tab(tabs, "Formations")
@@ -98,7 +98,7 @@ func setup(campaign):
 	var dispatches = add_tab(tabs, "Chronicle")
 	scenario_summary = paragraph(dispatches)
 	continue_campaign = action(dispatches, "Continue campaign", func():
-		game.resume_sandbox(Time.get_unix_time_from_system())
+		game.resume_sandbox(game.project_now())
 		updated.emit()
 		refresh())
 	standings_label = paragraph(dispatches)
@@ -226,7 +226,7 @@ func refresh():
 	research_summary.text = "Industry improves materials output, infrastructure expands grid capacity, and economy raises daily income."
 	if not project.is_empty():
 		var next = game.RESEARCH[project.branch][game.research[project.branch]]
-		research_summary.text += "\n%s completes in %ds." % [next, maxi(0, ceili(project.due - Time.get_unix_time_from_system()))]
+		research_summary.text += "\n%s completes in %ds." % [next, maxi(0, ceili(project.due - game.project_now()))]
 	for branch in research_buttons:
 		var control: Button = research_buttons[branch]
 		var level = int(game.research[branch])

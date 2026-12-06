@@ -94,6 +94,8 @@ static func valid_campaign_extension(game, state: Dictionary) -> bool:
 	for field in game.SAVED_CAMPAIGN_FIELDS:
 		if state.has(field) and typeof(state[field]) != game.SAVED_CAMPAIGN_FIELDS[field]:
 			return false
+	if state.has("play_time") and (not is_finite(state.play_time) or state.play_time < 0.0):
+		return false
 	if state.has("play_speed") and state.play_speed not in game.PLAY_SPEEDS:
 		return false
 	if state.has("play_progress") and (not is_finite(state.play_progress) or state.play_progress < 0 or state.play_progress >= game.PLAY_DAY_SECONDS):

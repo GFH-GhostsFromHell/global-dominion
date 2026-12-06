@@ -24,7 +24,7 @@ func setup():
 	add_child(production_row)
 	for kind in Production.RECIPES:
 		recipe_buttons[kind] = add_button(production_row, kind, func():
-			var queued = Production.queue_production(game, sector, kind, Time.get_unix_time_from_system())
+			var queued = Production.queue_production(game, sector, kind, game.project_now())
 			report("Production queued" if queued else "Production unavailable. Check local factory capacity, research and resources.", queued))
 	queue_label = add_label()
 	selected_template = OptionButton.new()
@@ -57,7 +57,7 @@ func setup():
 			reload_templates(formation_name.text.strip_edges())
 		report("Template saved" if saved else "Choose a name and 1–12 groups. Up to 12 templates can be saved.", saved))
 	train_button = add_button(actions, "Train at selected sector", func():
-		var queued = Production.queue_training(game, sector, template(), Time.get_unix_time_from_system())
+		var queued = Production.queue_training(game, sector, template(), game.project_now())
 		report("Training queued" if queued else "Training unavailable. Check sector, equipment, treasury and existing jobs.", queued))
 	status = add_label()
 
@@ -143,7 +143,7 @@ func refresh():
 	for job in game.projects:
 		if int(job.get("sector", -1)) != sector:
 			continue
-		var seconds = maxi(0, ceili(job.due - Time.get_unix_time_from_system()))
+		var seconds = maxi(0, ceili(job.due - game.project_now()))
 		if job.has("equipment"):
 			running += 1
 			jobs.append("%s · %ds" % [job.equipment, seconds])

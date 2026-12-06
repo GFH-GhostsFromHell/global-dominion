@@ -72,7 +72,7 @@ func _ready():
 		selected_nation = tutorial_id
 	game = Campaign.new(data, selected_nation)
 	Saves.restore_campaign(game, campaign_path())
-	game.play_speed = 0
+	game.enable_play_clock(Time.get_unix_time_from_system())
 	var theme_custom = Theme.new()
 	theme_custom.default_font_size = 17
 	for type in ["Button","OptionButton"]:
@@ -300,7 +300,6 @@ func _ready():
 		if map.replay_index < 0:
 			var now = Time.get_unix_time_from_system()
 			game.advance_play(elapsed, now)
-			game.finish_projects(now)
 		if campaign_panel.visible:
 			campaign_panel.refresh()
 		refresh()
@@ -355,7 +354,7 @@ func switch_nation():
 		return
 	game = Campaign.new(game.world, next_nation)
 	Saves.restore_campaign(game, campaign_path())
-	game.play_speed = 0
+	game.enable_play_clock(Time.get_unix_time_from_system())
 	map.setup(game)
 	stop_replay_playback()
 	replay_bar.hide()
@@ -377,6 +376,7 @@ func restart_campaign():
 		message.text = "Could not start a new campaign. Your archive is available."
 		return
 	game = fresh
+	game.enable_play_clock(Time.get_unix_time_from_system())
 	map.setup(game)
 	stop_replay_playback()
 	replay_bar.hide()
@@ -417,8 +417,7 @@ func toggle_replay():
 func end_day():
 	if game.ended or map.replay_index >= 0:
 		return
-	game.resolve()
-	game.play_progress = 0.0
+	game.step_play_day()
 	Saves.save_campaign(game, campaign_path())
 	refresh()
 func refresh():
@@ -463,7 +462,7 @@ func refresh():
 		var next_due = float(game.projects[0].due)
 		for project in game.projects:
 			next_due = minf(next_due, float(project.due))
-		pending = " | %d projects · next %ds" % [game.projects.size(), maxi(0, ceili(next_due - Time.get_unix_time_from_system()))]
+		pending = " | %d projects · next %ds" % [game.projects.size(), maxi(0, ceili(next_due - game.project_now()))]
 	details.text = "%s · %s | %d formations | %d queued orders%s" % [name,status,game.units.size(),game.orders.size(),pending]
 	var rival = game.rival_at(s)
 	var hostile = rival >= 0 and game.wars.has(rival)

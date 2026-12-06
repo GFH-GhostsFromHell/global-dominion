@@ -52,6 +52,7 @@ jobs:
           grep -F 'PASS: local save and restore' /tmp/test.log
           grep -F 'PASS: persistent city plot construction' /tmp/test.log
           grep -F 'PASS: interactive campaign clock and save migration' /tmp/test.log
+          grep -F 'PASS: unified campaign project clock' /tmp/test.log
           if grep -E 'SCRIPT ERROR|Parse Error' /tmp/test.log; then exit 1; fi
           timeout 60 godot --headless --path . --quit-after 20 2>&1 | tee /tmp/smoke.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/smoke.log; then exit 1; fi

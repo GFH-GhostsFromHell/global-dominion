@@ -56,14 +56,28 @@ jobs:
           package=com.globaldominion.game
           activity="$package/com.godot.game.GodotApp"
           adb shell getprop ro.product.cpu.abilist | grep -q arm64-v8a
+          adb root
+          adb wait-for-device
+          test "$(adb shell id -u | tr -d '\r')" = 0
           adb install --no-incremental previous.apk
           adb shell dumpsys package "$package" > previous-installed.txt
           grep -Eq 'versionCode=16([[:space:]]|$)' previous-installed.txt
           adb shell am start -W -n "$activity" | tee previous-launch.txt
           grep -q 'Status: ok' previous-launch.txt
           adb shell pidof "$package"
+          save_path=
+          for attempt in $(seq 1 30); do
+            save_path=$(adb shell find "/data/user/0/$package" -type f -name campaign.save | tr -d '\r')
+            if [ -n "$save_path" ]; then break; fi
+            sleep 2
+          done
+          test -n "$save_path"
           adb shell am force-stop "$package"
+          adb shell sha256sum "$save_path" > previous-save.txt
           adb install --no-incremental -r current.apk
+          adb shell sha256sum "$save_path" > current-save.txt
+          cmp previous-save.txt current-save.txt
+          echo 'Preserved saved campaign byte for byte'
           adb shell dumpsys package "$package" > current-installed.txt
           grep -Eq 'versionCode=17([[:space:]]|$)' current-installed.txt
           for field in appId firstInstallTime; do
@@ -81,7 +95,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: google_apis_playstore
+          target: google_apis
           arch: x86_64
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: bash upgrade-test.sh

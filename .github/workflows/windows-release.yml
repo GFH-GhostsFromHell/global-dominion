@@ -96,7 +96,7 @@ jobs:
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'gd-install-test'
           $previous = Join-Path $env:RUNNER_TEMP 'gd-previous-setup.exe'
-          Invoke-WebRequest -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/windows-v0.20.0/GlobalDominion-Setup.exe" -OutFile $previous
+          Invoke-WebRequest -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/windows-v0.21.0/GlobalDominion-Setup.exe" -OutFile $previous
           $old = Start-Process -FilePath $previous -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dir + '"')) -PassThru -Wait
           if ($old.ExitCode -ne 0) { throw 'Previous installer failed' }
           $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('--headless','--max-fps','60','--quit-after','420') -PassThru
@@ -171,4 +171,4 @@ jobs:
           (cd dist && sha256sum *.exe *.json $(find . -maxdepth 1 -name '*.apk' -printf '%f ') > SHA256SUMS.txt)
           assets=(dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/manifest.json dist/SHA256SUMS.txt)
           if [[ -f dist/GlobalDominion.apk ]]; then assets+=(dist/GlobalDominion.apk); fi
-          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version — Windows update" --notes 'Windows development update with campaign objectives, industrial and military map modes, regional management, resource HUD and expanded procedural settlement models. The previous Android release is retained unchanged where available; Android signing credentials must be restored before a new Android build. Windows binaries are unsigned.' "${assets[@]}"
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version — Windows update" --notes 'Windows development update with improved rival strategic target selection, prioritizing attainable and economically valuable regions. The previous Android release is retained unchanged where available; Android signing credentials must be restored before a new Android build. Windows binaries are unsigned.' "${assets[@]}"

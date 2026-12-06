@@ -1,7 +1,14 @@
-# GitHub builds
+# Global Dominion downloads
 
-Create a separate repository named `global-dominion` (public only if you want unauthenticated update downloads). Push these project files including `.github/workflows/build.yml` to `main`. GitHub Actions builds a Windows executable, an Inno Setup installation wizard, and a preview APK automatically. Download the `native-binaries` and `windows-installer` artifacts from a successful run. No local Godot installation is required. Preview APKs are signed with an ephemeral CI key and use a separate package ID; they may need uninstalling before the next preview. They are not the final release channel.
+Use the same links after each release.
 
-For persistent Android releases, configure Actions secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEYSTORE_PASSWORD with a single backed-up signing key. Do not commit keys. Run the workflow manually with publish=true on main to create a **draft** release with signed APK, unsigned Windows installer, portable executable, SHA256SUMS and update manifest. Test fresh installs and upgrades before publishing the draft. A publicly accessible release is required for the unauthenticated in-game update manifest. Private repositories need a separate public update endpoint. Version/build numbers must increase before each new release; publish only after testing. Windows code signing is not configured. Existing local campaigns are not yet durable across application restarts.
+- [Windows installation wizard](https://github.com/GFH-GhostsFromHell/global-dominion/releases/latest/download/GlobalDominion-Setup.exe)
+- [Windows standalone executable](https://github.com/GFH-GhostsFromHell/global-dominion/releases/latest/download/GlobalDominion.exe)
+- [Android APK](https://github.com/GFH-GhostsFromHell/global-dominion/releases/latest/download/GlobalDominion.apk)
+- [Release notes and checksums](https://github.com/GFH-GhostsFromHell/global-dominion/releases/latest)
 
-This workflow has not run yet. Native compilation and device testing are outstanding.
+The game checks for updates on startup, every 15 minutes, and when it regains focus or resumes. On Windows, use the installation wizard for in-place upgrades. The standalone executable can also be replaced directly. On Android, open the new APK with the system package installer and install it over the existing app. Match the package ID and signing certificate and keep the installed app in place to retain its data. Campaign saves live in Godot's application data directory.
+
+## Release procedure
+
+Update the version in the Godot project, export preset, installer, and update service. Increment the Android version code and the updater build number together. Run **Native Windows and Android builds** on `main` with `publish=true`. The release job requires the persistent Android signing key in Actions secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEYSTORE_PASSWORD`. Keep stable asset names for the download links and preserve the installer AppId and Android package ID. Windows binaries are unsigned.

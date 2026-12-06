@@ -48,11 +48,13 @@ jobs:
           cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
           echo "$HOME/bin" >> "$GITHUB_PATH"
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;35.0.0 platforms;android-35
+          log-accepted-android-sdk-licenses: false
       - name: Configure Android SDK
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME:?Android SDK not available}"
-          sdkmanager --sdk_root="$sdk" 'platform-tools' 'build-tools;35.0.0' 'platforms;android-35'
           mkdir -p "$HOME/.config/godot"
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' "$JAVA_HOME" "$sdk" > "$HOME/.config/godot/editor_settings-4.4.tres"
       - name: Validate source and run tests
@@ -135,11 +137,26 @@ jobs:
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'gd-install-test'
+          $previous = Join-Path $env:RUNNER_TEMP 'gd-previous-setup.exe'
+          $oldUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/windows-v0.15.1/GlobalDominion-Setup.exe"
+          Invoke-WebRequest -Uri $oldUrl -OutFile $previous
+          $argsInstall = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dir + '"'))
+          $old = Start-Process -FilePath $previous -ArgumentList $argsInstall -PassThru -Wait
+          if ($old.ExitCode -ne 0 -or !(Test-Path "$dir\GlobalDominion.exe")) { throw 'Previous version installation failed' }
+          $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('--headless','--max-fps','60','--quit-after','420') -PassThru
+          if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Previous version launch timed out' }
+          $save = Join-Path $env:APPDATA 'Godot\app_userdata\Global Dominion\campaign.save'
+          if ($app.ExitCode -ne 0 -or !(Test-Path $save)) { throw 'Previous version did not save a campaign' }
+          $savedHash = (Get-FileHash $save).Hash
+          $oldExeHash = (Get-FileHash "$dir\GlobalDominion.exe").Hash
           $p = Start-Process -FilePath (Resolve-Path dist/GlobalDominion-Setup.exe) -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dir + '"')) -PassThru -Wait
           if ($p.ExitCode -ne 0 -or !(Test-Path "$dir\GlobalDominion.exe")) { throw 'Installation failed' }
-          $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('--headless','--quit-after','30') -PassThru
+          if ((Get-FileHash $save).Hash -ne $savedHash) { throw 'Upgrade changed the saved campaign' }
+          if ((Get-FileHash "$dir\GlobalDominion.exe").Hash -eq $oldExeHash) { throw 'Upgrade did not replace the executable' }
+          $log = Join-Path $env:RUNNER_TEMP 'gd-upgraded.log'
+          $app = Start-Process -FilePath "$dir\GlobalDominion.exe" -ArgumentList @('--headless','--quit-after','30','--log-file',('"' + $log + '"')) -PassThru
           if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Game launch timed out' }
-          if ($app.ExitCode -ne 0) { throw 'Game exited with an error' }
+          if ($app.ExitCode -ne 0 -or !(Test-Path $log) -or (Select-String -Path $log -Pattern 'SCRIPT ERROR|Parse Error|World data could not be loaded')) { throw 'Upgraded game failed to start' }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer

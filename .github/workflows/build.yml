@@ -90,7 +90,6 @@ jobs:
             echo 'GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey' >> "$GITHUB_ENV"
             echo 'GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android' >> "$GITHUB_ENV"
             sed -i 's/com.globaldominion.game/com.globaldominion.preview/' export_presets.cfg
-            sed -i 's|^update_manifest_url=.*|update_manifest_url=""|' project.godot
           fi
       - name: Export native binaries
         run: |
@@ -98,10 +97,20 @@ jobs:
           mkdir -p dist
           godot --headless --path . --export-release 'Windows Desktop' dist/GlobalDominion.exe 2>&1 | tee /tmp/windows.log
           mode=--export-debug
-          if [[ "$PUBLISH" == true ]]; then mode=--export-release; fi
+          if [[ "$PUBLISH" == true ]]; then
+            mode=--export-release
+          else
+            sed -i 's|^update_manifest_url=.*|update_manifest_url=""|' project.godot
+          fi
           godot --headless --path . "$mode" Android dist/GlobalDominion.apk 2>&1 | tee /tmp/android.log
           if grep -E 'SCRIPT ERROR|Parse Error|Export failed' /tmp/windows.log /tmp/android.log; then exit 1; fi
-          test -s dist/GlobalDominion.exe
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          endpoint = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/latest/download/manifest.json"
+          if endpoint.encode() not in Path("dist/GlobalDominion.exe").read_bytes():
+              raise SystemExit("Windows export is missing the public update manifest URL")
+          PY
           test -s dist/GlobalDominion.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/GlobalDominion.apk
       - uses: actions/upload-artifact@v4

@@ -24,7 +24,7 @@ const SAVED_CAMPAIGN_FIELDS = {
 	"research": TYPE_DICTIONARY, "chronicle": TYPE_ARRAY,
 	"partners": TYPE_DICTIONARY, "wars": TYPE_ARRAY, "occupations": TYPE_DICTIONARY, "rival_guard": TYPE_DICTIONARY,
 	"equipment": TYPE_DICTIONARY, "templates": TYPE_ARRAY, "replay": TYPE_ARRAY, "scenario": TYPE_DICTIONARY,
-	"ended": TYPE_BOOL,
+	"ended": TYPE_BOOL, "city_plots": TYPE_DICTIONARY,
 }
 var next_turn_at: float = 0
 var stockpiles: Dictionary = {"Food": 18, "Fuel": 10, "Materials": 12}
@@ -40,6 +40,8 @@ var templates: Array = Production.DEFAULT_TEMPLATES.duplicate(true)
 var replay: Array = []
 var scenario: Dictionary = {}
 var ended = false
+var city_plots: Dictionary = {}
+const CITY_PLOT_COUNT = 36
 var damage: Dictionary = {}
 var events: Array = []
 var units: Dictionary = {}
@@ -414,3 +416,42 @@ func resume_sandbox(now: float):
 	ended = false
 	next_turn_at = now + DAY_SECONDS
 	record_event(-1, "Continued as an open campaign")
+
+# Plots contain completed facilities and reserved construction sites. Reconcile legacy
+# saves and AI development without changing the authoritative facility counts.
+func city_layout(sector: int) -> Dictionary:
+	if not valid_sector(sector):
+		return {}
+	var sid = str(sector)
+	var wanted: Dictionary = buildings.get(sid, {}).duplicate()
+	for project in projects:
+		if int(project.get("sector", -1)) == sector and not project.get("repair", false) and project.get("kind", "") in FACILITIES:
+			var kind = str(project.kind)
+			wanted[kind] = int(wanted.get(kind, 0)) + 1
+	var layout: Dictionary = {}
+	var used: Dictionary = {}
+	var previous = city_plots.get(sid, {})
+	if previous is Dictionary:
+		for plot in range(CITY_PLOT_COUNT):
+			var kind = previous.get(plot, "")
+			if kind in FACILITIES and int(used.get(kind, 0)) < int(wanted.get(kind, 0)):
+				layout[plot] = kind
+				used[kind] = int(used.get(kind, 0)) + 1
+	for kind in FACILITIES:
+		for _i in range(maxi(0, int(wanted.get(kind, 0)) - int(used.get(kind, 0)))):
+			for plot in range(CITY_PLOT_COUNT):
+				if not layout.has(plot):
+					layout[plot] = kind
+					break
+	city_plots[sid] = layout
+	return layout
+
+func build_on_plot(sector: int, kind: String, plot: int) -> bool:
+	if not owns(sector) or plot < 0 or plot >= CITY_PLOT_COUNT:
+		return false
+	var layout = city_layout(sector)
+	if layout.has(plot) or not build(sector, kind):
+		return false
+	layout[plot] = kind
+	city_plots[str(sector)] = layout
+	return true

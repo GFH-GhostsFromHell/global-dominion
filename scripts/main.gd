@@ -42,6 +42,9 @@ var settlement
 var map_panel: PanelContainer
 var base_panel: VBoxContainer
 var viewing_base = false
+var selected_plot = -1
+var plot_status: Label
+var plot_build: Button
 func button(parent, title: String, action: Callable):
 	var b = Button.new()
 	b.text = title
@@ -176,6 +179,19 @@ func _ready():
 	settlement.custom_minimum_size = Vector2(0,180)
 	settlement.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	base_panel.add_child(settlement)
+	plot_status = Label.new()
+	plot_status.text = "Choose a numbered plot and a facility."
+	base_tools.add_child(plot_status)
+	plot_build = button(base_tools,"Construct on selected plot",func():
+		if game.build_on_plot(map.selected, selected_build.get_item_text(selected_build.selected), selected_plot):
+			Saves.save_campaign(game, campaign_path())
+			message.text = "Construction queued."
+		else:
+			message.text = "Construction unavailable: choose an empty plot with sufficient resources."
+		refresh())
+	settlement.plot_chosen.connect(func(plot):
+		selected_plot = plot
+		refresh())
 	base_panel.hide()
 	settlement.viewport3d.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	button(top,"3D settlement",func(): toggle_base(not viewing_base))
@@ -448,12 +464,17 @@ func refresh():
 		for unit_id in game.units:
 			if int(game.units[unit_id].sector) == s:
 				formations += 1
-		settlement.refresh(game.buildings.get(str(s), {}), formations, game.damage.get(str(s),{}))
+		var layout = game.city_layout(s)
+		plot_status.text = "Choose a numbered plot" if selected_plot < 0 else "Plot %02d · %s" % [selected_plot+1, layout.get(selected_plot,"Empty")]
+		plot_build.disabled = selected_plot < 0 or layout.has(selected_plot) or not game.owns(s) or game.ended or game.credits < 15 or game.stockpiles.Materials < 2
+		build_button.disabled = true
+		settlement.refresh(game.buildings.get(str(s), {}), formations, game.damage.get(str(s),{}), layout, selected_plot)
 func toggle_base(show_base: bool):
 	if show_base and map.replay_index >= 0:
 		stop_replay_playback()
 		map.replay_index = -1
 		replay_bar.hide()
+	selected_plot = -1
 	viewing_base = show_base
 	map_panel.visible = not show_base
 	base_panel.visible = show_base

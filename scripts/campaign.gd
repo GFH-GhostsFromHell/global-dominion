@@ -1,4 +1,6 @@
 extends RefCounted
+const Conflict = preload("res://scripts/territorial_conflict.gd")
+const Production = preload("res://scripts/equipment_production.gd")
 ## Local, fictional game rules. Production multiplayer authority belongs on a future server.
 var world: Dictionary
 var nation: int
@@ -20,7 +22,9 @@ const RESEARCH = {
 const SAVED_CAMPAIGN_FIELDS = {
 	"next_turn_at": TYPE_FLOAT, "stockpiles": TYPE_DICTIONARY, "market_stock": TYPE_DICTIONARY,
 	"research": TYPE_DICTIONARY, "chronicle": TYPE_ARRAY,
-	"partners": TYPE_DICTIONARY,
+	"partners": TYPE_DICTIONARY, "wars": TYPE_ARRAY, "occupations": TYPE_DICTIONARY, "rival_guard": TYPE_DICTIONARY,
+	"equipment": TYPE_DICTIONARY, "templates": TYPE_ARRAY, "replay": TYPE_ARRAY, "scenario": TYPE_DICTIONARY,
+	"ended": TYPE_BOOL,
 }
 var next_turn_at: float = 0
 var stockpiles: Dictionary = {"Food": 18, "Fuel": 10, "Materials": 12}
@@ -28,6 +32,14 @@ var market_stock: Dictionary = {"Food": 60, "Fuel": 40, "Materials": 40}
 var research: Dictionary = {"Industry": 0, "Infrastructure": 0, "Economy": 0}
 var chronicle: Array = []
 var partners: Dictionary = {}
+var wars: Array = []
+var occupations: Dictionary = {}
+var rival_guard: Dictionary = {}
+var equipment: Dictionary = {"Kits": 10, "Vehicles": 4, "Support gear": 0}
+var templates: Array = Production.DEFAULT_TEMPLATES.duplicate(true)
+var replay: Array = []
+var scenario: Dictionary = {}
+var ended = false
 var damage: Dictionary = {}
 var events: Array = []
 var units: Dictionary = {}
@@ -42,74 +54,115 @@ func _init(data: Dictionary, player: int = -1):
 	for s in world.sectors:
 		owner.append(int(s.nation))
 		if s.capital:
-			buildings[str(s.id)] = {"Settlement":2}
+			buildings[str(int(s.id))] = {"Settlement":2}
 		if int(s.nation) == nation and (home < 0 or s.capital):
 			home = int(s.id)
 	if home >= 0:
 		recruit(home, true)
 func recruit(sector: int, free: bool = false) -> bool:
-	if not owns(sector) or (not free and credits < 20):
+	if ended or not owns(sector) or (not free and (credits < 20 or int(equipment.Kits) < 2)):
 		return false
 	if not free:
 		credits -= 20
+		equipment.Kits -= 2
 	units[next_unit] = {"id":next_unit,"sector":sector,"name":"Formation %02d" % next_unit}
 	next_unit += 1
 	return true
 func owns(sector: int) -> bool:
-	return sector >= 0 and sector < owner.size() and owner[sector] == nation
+	return valid_sector(sector) and owner[sector] == nation and not occupations.has(sector)
+func valid_sector(sector: int) -> bool:
+	return sector >= 0 and sector < owner.size()
+func controller(sector: int) -> int:
+	return Conflict.controller(self, sector) if valid_sector(sector) else -1
 func queue_move(unit: int, target: int) -> bool:
-	if not units.has(unit) or not owns(target):
+	if ended or not units.has(unit) or not valid_sector(target):
 		return false
 	var source = int(units[unit].sector)
 	if source == target:
 		orders.erase(unit)
 		return true
-	if domestic_route(source, target).is_empty():
+	if order_route(unit, target).is_empty():
 		return false
 	orders[unit] = target
 	return true
 func domestic_route(source: int, target: int) -> Array[int]:
-	if not owns(source) or not owns(target):
+	return Conflict.route(self, source, target, nation, false)
+func order_route(unit: int, target: int) -> Array[int]:
+	if not units.has(unit):
 		return []
-	var frontier: Array[int] = [source]
-	var parents = {source: -1}
-	var cursor = 0
-	while cursor < frontier.size():
-		var current = frontier[cursor]
-		cursor += 1
-		if current == target:
-			var route: Array[int] = [target]
-			while route[0] != source:
-				route.push_front(int(parents[route[0]]))
-			return route
-		for candidate in world.sectors[current].adj:
-			var neighbor = int(candidate)
-			if owns(neighbor) and not parents.has(neighbor):
-				parents[neighbor] = current
-				frontier.append(neighbor)
-	return []
+	return Conflict.route(self, int(units[unit].sector), target, nation, true)
+func rival_at(sector: int) -> int:
+	var faction = controller(sector)
+	return faction if faction >= 0 and faction != nation else -1
+func declare_conflict(faction: int) -> bool:
+	if ended or faction < 0 or faction >= world.nations.size() or faction == nation or wars.has(faction):
+		return false
+	var neighboring = false
+	for sector in range(owner.size()):
+		if controller(sector) != nation:
+			continue
+		for neighbor in world.sectors[sector].adj:
+			if controller(int(neighbor)) == faction:
+				neighboring = true
+				break
+		if neighboring:
+			break
+	if not neighboring:
+		return false
+	wars.append(faction)
+	if partners.has(faction):
+		partners[faction].pending = false
+		partners[faction].agreement = false
+	record_event(-1, "Conflict opened with %s" % world.nations[faction].n)
+	return true
+func can_offer_peace(faction: int) -> bool:
+	if ended or not wars.has(faction):
+		return false
+	for territory in occupations:
+		var occupier = int(occupations[territory].nation)
+		var original = int(owner[territory])
+		if (occupier == nation and original == faction) or (occupier == faction and original == nation):
+			return false
+	return true
+func offer_peace(faction: int) -> bool:
+	if not can_offer_peace(faction):
+		return false
+	wars.erase(faction)
+	record_event(-1, "Ceasefire established with %s" % world.nations[faction].n)
+	return true
+func standings() -> Array:
+	var rows = []
+	for faction in range(world.nations.size()):
+		rows.append({"nation": faction, "sectors": 0, "development": 0})
+	for sector in range(owner.size()):
+		var row = rows[controller(sector)]
+		row.sectors += 1
+		for level in buildings.get(str(sector), {}).values():
+			row.development += int(level)
+	rows.sort_custom(func(a, b):
+		var score_a = int(a.sectors) * 3 + int(a.development)
+		var score_b = int(b.sectors) * 3 + int(b.development)
+		return score_a > score_b if score_a != score_b else int(a.nation) < int(b.nation))
+	return rows
 func resolve_transfers():
-	for unit in orders.keys():
-		if not units.has(unit):
-			orders.erase(unit)
-			continue
-		var target = int(orders[unit])
-		var route = domestic_route(int(units[unit].sector), target)
-		if route.size() < 2:
-			orders.erase(unit)
-			if route.is_empty():
-				record_event(-1, "%s transfer cancelled: no domestic route" % units[unit].name)
-			continue
-		units[unit].sector = route[1]
-		if route[1] == target:
-			orders.erase(unit)
-			record_event(target, "%s arrived in %s" % [units[unit].name, world.sectors[target].n])
+	Conflict.resolve_orders(self)
+func save_template(template: Dictionary) -> bool:
+	if ended or not Production.valid_template(template):
+		return false
+	for i in range(templates.size()):
+		if str(templates[i].name).nocasecmp_to(str(template.name)) == 0:
+			templates[i] = template.duplicate()
+			return true
+	if templates.size() >= 12:
+		return false
+	templates.append(template.duplicate())
+	return true
 func build(sector: int, kind: String) -> bool:
-	if not owns(sector) or credits < 15 or int(stockpiles.Materials) < 2 or kind not in FACILITIES:
+	if ended or not owns(sector) or credits < 15 or int(stockpiles.Materials) < 2 or kind not in FACILITIES:
 		return false
 	var pending = 0
 	for project in projects:
-		if int(project.get("sector", -1)) == sector and project.kind == kind and not project.get("repair",false):
+		if int(project.get("sector", -1)) == sector and project.get("kind", "") == kind and not project.get("repair",false):
 			pending += 1
 	if int(buildings.get(str(sector),{}).get(kind,0)) + pending >= MAX_LEVEL:
 		return false
@@ -139,15 +192,17 @@ func demo_disruption(sector: int, kind: String) -> bool:
 	record_event(sector,"%s: %d%% condition (test event)" % [kind,condition(sector,kind)])
 	return true
 func repair(sector: int, kind: String) -> bool:
-	if not owns(sector) or credits < 8 or condition(sector,kind) >= 100:
+	if ended or not owns(sector) or credits < 8 or condition(sector,kind) >= 100:
 		return false
 	for project in projects:
-		if int(project.get("sector", -1)) == sector and project.kind == kind and project.get("repair",false):
+		if int(project.get("sector", -1)) == sector and project.get("kind", "") == kind and project.get("repair",false):
 			return false
 	credits -= 8
 	projects.append({"sector":sector,"kind":kind,"repair":true,"due":Time.get_unix_time_from_system()+30})
 	return true
 func finish_projects(now: float):
+	if ended:
+		return
 	for i in range(projects.size()-1,-1,-1):
 		var p = projects[i]
 		if now >= p.due:
@@ -157,6 +212,22 @@ func finish_projects(now: float):
 					var level = int(research[branch])
 					research[branch] = level + 1
 					record_event(-1, "%s researched" % RESEARCH[branch][level])
+				projects.remove_at(i)
+				continue
+			var sector = int(p.sector)
+			if not owns(sector):
+				record_event(sector, "Project lost when control changed in %s" % world.sectors[sector].n)
+			elif p.has("equipment"):
+				var kind = str(p.equipment)
+				if Production.RECIPES.has(kind):
+					equipment[kind] += int(Production.RECIPES[kind].batch)
+					record_event(sector, "%s production completed" % kind)
+			elif p.has("formation"):
+				var template = p.formation
+				units[next_unit] = {"id": next_unit, "sector": sector, "name": template.name, "groups": template.duplicate()}
+				next_unit += 1
+				record_event(sector, "%s training completed" % template.name)
+			if not owns(sector) or p.has("equipment") or p.has("formation"):
 				projects.remove_at(i)
 				continue
 			var sid = str(p.sector)
@@ -178,7 +249,7 @@ func market_price(resource: String, buying: bool, partner: int = -1) -> int:
 		return base
 	return base + 1 if buying else maxi(1, base - 1)
 func trade(resource: String, amount: int, buying: bool, partner: int = -1) -> bool:
-	if resource not in RESOURCES or amount < 1 or amount > 50:
+	if ended or resource not in RESOURCES or amount < 1 or amount > 50:
 		return false
 	if partner != -1 and not valid_partner(partner):
 		return false
@@ -200,9 +271,9 @@ func trade(resource: String, amount: int, buying: bool, partner: int = -1) -> bo
 	record_event(-1, "%s %d %s for %d credits%s" % ["Bought" if buying else "Sold", amount, resource.to_lower(), value, counterpart])
 	return true
 func valid_partner(partner: int) -> bool:
-	return partner >= 0 and partner < world.nations.size() and partner != nation and owner.has(partner)
+	return partner >= 0 and partner < world.nations.size() and partner != nation and owner.has(partner) and not wars.has(partner)
 func offer_trade_agreement(partner: int) -> bool:
-	if not valid_partner(partner) or not partners.has(partner):
+	if ended or not valid_partner(partner) or not partners.has(partner):
 		return false
 	var relationship = partners[partner]
 	if int(relationship.volume) < 10 or relationship.pending or relationship.agreement:
@@ -225,7 +296,7 @@ func active_research() -> Dictionary:
 			return project
 	return {}
 func start_research(branch: String, now: float) -> bool:
-	if not RESEARCH.has(branch) or int(research[branch]) >= RESEARCH[branch].size():
+	if ended or not RESEARCH.has(branch) or int(research[branch]) >= RESEARCH[branch].size():
 		return false
 	var cost = research_cost(branch)
 	if credits < cost or not active_research().is_empty():
@@ -264,9 +335,17 @@ func economy_report() -> Dictionary:
 		"income": 12 + int((factories * 2 + mines * 3 + refineries * 2) * efficiency + settlements) + int(research.Economy) * 3,
 	}
 func resolve(at: float = Time.get_unix_time_from_system()):
+	if ended:
+		return
+	if scenario.is_empty():
+		scenario = {"initial_territories": owner.count(nation), "deadline": day + 30, "result": "", "sandbox": false}
+	if replay.is_empty():
+		record_map_frame()
 	finish_projects(at)
 	resolve_transfers()
 	day += 1
+	Conflict.run_rivals(self)
+	Conflict.advance_occupations(self)
 	resolve_diplomacy()
 	next_turn_at = at + DAY_SECONDS
 	var report = economy_report()
@@ -285,15 +364,53 @@ func resolve(at: float = Time.get_unix_time_from_system()):
 	if chronicle.size() > 60:
 		chronicle.pop_back()
 	record_event(-1, "Daily report: +%d credits, %d food and %d fuel unmet" % [income, unmet.Food, unmet.Fuel])
+	record_map_frame()
+	check_scenario()
 func advance_to(now: float) -> bool:
 	var resolved = false
 	for _turn in range(MAX_OFFLINE_DAYS):
-		if now < next_turn_at:
+		if ended or now < next_turn_at:
 			break
 		resolve(next_turn_at)
 		resolved = true
-	if now >= next_turn_at:
+	if not ended and now >= next_turn_at:
 		next_turn_at = now + DAY_SECONDS
 		record_event(-1, "Offline simulation paused after 30 daily turns")
 	finish_projects(now)
 	return resolved
+
+func record_map_frame():
+	var control: Array = []
+	for sector in range(owner.size()):
+		control.append(controller(sector))
+	replay.append({"day": day, "owners": owner.duplicate(), "control": control})
+	if replay.size() > 61:
+		replay.pop_front()
+
+func check_scenario():
+	if scenario.sandbox:
+		return
+	var holding = owner.count(nation)
+	var control_count = 0
+	for sector in range(owner.size()):
+		if controller(sector) == nation:
+			control_count += 1
+	if control_count == 0:
+		scenario.result = "Defeat · no sectors remaining under your control"
+	elif holding >= int(scenario.initial_territories) + 4 and int(research.Industry) >= 2:
+		scenario.result = "Victory · integrated four additional sectors and reached Industry II"
+	elif int(research.Industry) >= 2 and int(economy_report().output.Materials) >= 12 and int(stockpiles.Food) >= 20 and int(stockpiles.Fuel) >= 12:
+		scenario.result = "Victory · reached Industry II with 12 materials per turn and reserve supplies"
+	elif day >= int(scenario.deadline):
+		scenario.result = "Campaign complete · %d sectors integrated, %d controlled" % [holding, control_count]
+	if not str(scenario.result).is_empty():
+		ended = true
+		record_event(-1, scenario.result)
+
+func resume_sandbox(now: float):
+	if not ended or scenario.is_empty():
+		return
+	scenario.sandbox = true
+	ended = false
+	next_turn_at = now + DAY_SECONDS
+	record_event(-1, "Continued as an open campaign")

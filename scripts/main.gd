@@ -3,6 +3,17 @@ const Campaign = preload("res://scripts/campaign.gd")
 const CampaignPanel = preload("res://scripts/campaign_panel.gd")
 var campaign_panel
 var turn_label: Label
+var end_day_button: Button
+var conflict_button: Button
+var conflict_confirmation: ConfirmationDialog
+var restart_confirmation: ConfirmationDialog
+var pending_rival = -1
+var replay_button: Button
+var replay_bar: HFlowContainer
+var replay_slider: HSlider
+var replay_caption: Label
+var replay_timer: Timer
+var replay_play: Button
 var tutorial_id: int
 var nation_picker: AcceptDialog
 var nation_choices: OptionButton
@@ -96,9 +107,45 @@ func _ready():
 	button(top,"Terrain / ownership",func(): map.political = not map.political; map.queue_redraw())
 	button(top,"Campaign",func(): campaign_panel.show_campaign())
 	button(top,"Switch nation",open_nation_picker)
-	button(top,"End day",end_day)
+	button(top,"New campaign",func(): restart_confirmation.popup_centered(Vector2i(420, 150)))
+	end_day_button = button(top,"End day",end_day)
+	replay_button = button(top,"Map replay",toggle_replay)
 	turn_label = Label.new()
 	top.add_child(turn_label)
+	replay_bar = HFlowContainer.new()
+	root.add_child(replay_bar)
+	replay_caption = Label.new()
+	replay_bar.add_child(replay_caption)
+	replay_slider = HSlider.new()
+	replay_slider.custom_minimum_size = Vector2(160, 38)
+	replay_slider.step = 1
+	replay_bar.add_child(replay_slider)
+	replay_timer = Timer.new()
+	replay_timer.wait_time = 0.7
+	add_child(replay_timer)
+	replay_play = button(replay_bar, "Play", func():
+		if replay_timer.is_stopped():
+			if replay_slider.value >= replay_slider.max_value:
+				replay_slider.value = 0
+			replay_timer.start()
+			replay_play.text = "Pause"
+		else:
+			stop_replay_playback())
+	replay_timer.timeout.connect(func():
+		if replay_slider.value >= replay_slider.max_value:
+			stop_replay_playback()
+		else:
+			replay_slider.value += 1)
+	replay_slider.value_changed.connect(func(value):
+		map.replay_index = int(value)
+		refresh())
+	var compare = CheckButton.new()
+	compare.text = "Show changes"
+	replay_bar.add_child(compare)
+	compare.toggled.connect(func(value):
+		map.compare_replay = value
+		map.queue_redraw())
+	replay_bar.hide()
 	var panel = PanelContainer.new()
 	map_panel = panel
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -132,9 +179,19 @@ func _ready():
 	base_panel.hide()
 	settlement.viewport3d.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	button(top,"3D settlement",func(): toggle_base(not viewing_base))
+	conflict_confirmation = ConfirmationDialog.new()
+	conflict_confirmation.title = "Open a conflict"
+	add_child(conflict_confirmation)
+	conflict_confirmation.confirmed.connect(func():
+		if game.declare_conflict(pending_rival):
+			Saves.save_campaign(game, campaign_path())
+		else:
+			message.text = "Conflict requires a shared frontier."
+		refresh())
+	conflict_button = button(top, "Open conflict", open_conflict)
 	var controls = HFlowContainer.new()
 	root.add_child(controls)
-	recruit_button = button(controls,"Recruit · 20",func():
+	recruit_button = button(controls,"Recruit · 20 credits + 2 kits",func():
 		if game.recruit(map.selected):
 			map.queue_redraw(); refresh())
 	selected_build = OptionButton.new()
@@ -156,7 +213,7 @@ func _ready():
 		map.unit = -1
 		map.queue_redraw(); refresh())
 	message = Label.new()
-	message.text = "Select or drag a formation to plan a domestic route. Formations cross one sector per turn. Pinch or scroll to zoom."
+	message.text = "Select or drag a formation to plan a route. Open a conflict to contest a neighboring rival. Pinch or scroll to zoom."
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	message.add_theme_color_override("font_color",Color("a9c3b9"))
 	root.add_child(message)
@@ -197,6 +254,12 @@ func _ready():
 			map.zoom = maxf(5.0, map.zoom)
 			toggle_base(false))
 	setup_nation_picker()
+	restart_confirmation = ConfirmationDialog.new()
+	restart_confirmation.title = "Restart this nation"
+	restart_confirmation.dialog_text = "Archive this campaign and start a new campaign for the current nation?"
+	restart_confirmation.get_ok_button().text = "Archive and restart"
+	restart_confirmation.confirmed.connect(restart_campaign)
+	add_child(restart_confirmation)
 	campaign_panel.updated.connect(func():
 		Saves.save_campaign(game, campaign_path())
 		refresh())
@@ -260,25 +323,102 @@ func switch_nation():
 	Saves.restore_campaign(game, campaign_path())
 	game.advance_to(Time.get_unix_time_from_system())
 	map.setup(game)
+	stop_replay_playback()
+	replay_bar.hide()
 	campaign_panel.set_campaign(game)
 	toggle_base(false)
 	message.text = "%s campaign loaded." % game.world.nations[game.nation].n
+func restart_campaign():
+	var path = campaign_path()
+	if not Saves.save_campaign(game, path):
+		message.text = "Could not save the current campaign."
+		return
+	var original = ProjectSettings.globalize_path(path)
+	var archive = original.get_basename() + "-archive-%d-%d.save" % [int(Time.get_unix_time_from_system()), Time.get_ticks_usec()]
+	if DirAccess.copy_absolute(original, archive) != OK:
+		message.text = "Could not archive the campaign."
+		return
+	var fresh = Campaign.new(game.world, game.nation)
+	if not Saves.save_campaign(fresh, path):
+		message.text = "Could not start a new campaign. Your archive is available."
+		return
+	game = fresh
+	map.setup(game)
+	stop_replay_playback()
+	replay_bar.hide()
+	campaign_panel.set_campaign(game)
+	toggle_base(false)
+	message.text = "New campaign started. Previous save archived."
+
+func open_conflict():
+	pending_rival = game.rival_at(map.selected)
+	if pending_rival < 0:
+		return
+	if game.wars.has(pending_rival):
+		if game.offer_peace(pending_rival):
+			Saves.save_campaign(game, campaign_path())
+		refresh()
+		return
+	conflict_confirmation.dialog_text = "Open a conflict with %s? Trade ends and their formations can contest your frontier on the next turn." % game.world.nations[pending_rival].n
+	conflict_confirmation.popup_centered(Vector2i(420, 150))
+
+func stop_replay_playback():
+	replay_timer.stop()
+	replay_play.text = "Play"
+
+func toggle_replay():
+	if map.replay_index >= 0:
+		stop_replay_playback()
+		map.replay_index = -1
+		replay_bar.hide()
+	elif not game.replay.is_empty():
+		toggle_base(false)
+		map.unit = -1
+		replay_slider.max_value = game.replay.size() - 1
+		replay_slider.set_value_no_signal(replay_slider.max_value)
+		map.replay_index = int(replay_slider.value)
+		replay_bar.show()
+	refresh()
+
 func end_day():
+	if game.ended or map.replay_index >= 0:
+		return
 	game.resolve()
 	Saves.save_campaign(game, campaign_path())
 	refresh()
 func refresh():
+	var replaying = map.replay_index >= 0
+	replay_button.text = "Live map" if replaying else "Map replay"
+	replay_button.disabled = game.replay.is_empty()
+	end_day_button.disabled = replaying or game.ended
+	if replaying:
+		replay_slider.max_value = game.replay.size() - 1
+		replay_play.disabled = game.replay.size() < 2
+		var frame = game.replay[map.replay_index]
+		replay_caption.text = "Recorded day %d · %d/%d" % [frame.day, map.replay_index + 1, game.replay.size()]
 	var remaining = maxi(0, ceili(game.next_turn_at - Time.get_unix_time_from_system()))
-	turn_label.text = "Next turn in %02d:%02d:%02d" % [floori(remaining / 3600.0), floori(remaining / 60.0) % 60, remaining % 60]
+	turn_label.text = "Campaign completed" if game.ended else "Next turn in %02d:%02d:%02d" % [floori(remaining / 3600.0), floori(remaining / 60.0) % 60, remaining % 60]
 	headline.text = "%s   |   DAY %d   |   CREDITS %d" % [game.world.nations[game.nation].n.to_upper(),game.day,game.credits]
 	var s = map.selected
 	var name = "Select territory"
 	var status = ""
 	if s >= 0:
 		name = str(game.world.sectors[s].n)
-		status = "Owned" if game.owns(s) else "Other nation"
+		if replaying:
+			var frame = game.replay[map.replay_index]
+			status = str(game.world.nations[int(frame.control[s])].n)
+			if frame.control[s] != frame.owners[s]:
+				status += " · occupied"
+		elif game.occupations.has(s):
+			var occupation = game.occupations[s]
+			status = "%s occupation · %d/5 turns" % [game.world.nations[int(occupation.nation)].n, occupation.turns]
+		else:
+			status = str(game.world.nations[int(game.owner[s])].n)
+		var rival_control = game.rival_at(s)
+		if not replaying and rival_control >= 0 and game.wars.has(rival_control):
+			status += " · %d rival strength" % game.Conflict.rival_strength(game, s)
 		var site = game.buildings.get(str(s),{})
-		for kind in site:
+		for kind in site if not replaying else {}:
 			status += "   %s L%d (%d%%)" % [kind,site[kind],game.condition(s,kind)]
 	var pending = ""
 	if not game.projects.is_empty():
@@ -287,12 +427,19 @@ func refresh():
 			next_due = minf(next_due, float(project.due))
 		pending = " | %d projects · next %ds" % [game.projects.size(), maxi(0, ceili(next_due - Time.get_unix_time_from_system()))]
 	details.text = "%s · %s | %d formations | %d queued orders%s" % [name,status,game.units.size(),game.orders.size(),pending]
-	recruit_button.disabled = not game.owns(s) or game.credits < 20
-	build_button.disabled = not game.owns(s) or game.credits < 15 or game.stockpiles.Materials < 2
-	clear_button.disabled = map.unit < 0
+	var rival = game.rival_at(s)
+	var hostile = rival >= 0 and game.wars.has(rival)
+	conflict_button.text = "Offer ceasefire" if hostile else "Open conflict"
+	conflict_button.disabled = replaying or game.ended or rival < 0 or (hostile and not game.can_offer_peace(rival))
+	conflict_button.tooltip_text = "Resolve current occupations before offering a ceasefire." if hostile and not game.can_offer_peace(rival) else ""
+	if campaign_panel != null:
+		campaign_panel.selected_sector = s
+	recruit_button.disabled = replaying or game.ended or not game.owns(s) or game.credits < 20 or int(game.equipment.Kits) < 2
+	build_button.disabled = replaying or game.ended or not game.owns(s) or game.credits < 15 or game.stockpiles.Materials < 2
+	clear_button.disabled = replaying or map.unit < 0
 	var kind = selected_build.get_item_text(selected_build.selected)
 	var has_site = int(game.buildings.get(str(s),{}).get(kind,0)) > 0
-	repair_button.disabled = not game.owns(s) or not has_site or game.condition(s,kind) >= 100 or game.credits < 8
+	repair_button.disabled = replaying or game.ended or not game.owns(s) or not has_site or game.condition(s,kind) >= 100 or game.credits < 8
 	event_label.text = "Latest event: " + (str(game.events[0].text) if not game.events.is_empty() else "None")
 	map.queue_redraw()
 
@@ -303,6 +450,10 @@ func refresh():
 				formations += 1
 		settlement.refresh(game.buildings.get(str(s), {}), formations, game.damage.get(str(s),{}))
 func toggle_base(show_base: bool):
+	if show_base and map.replay_index >= 0:
+		stop_replay_playback()
+		map.replay_index = -1
+		replay_bar.hide()
 	viewing_base = show_base
 	map_panel.visible = not show_base
 	base_panel.visible = show_base

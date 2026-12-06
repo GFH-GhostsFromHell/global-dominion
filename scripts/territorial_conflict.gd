@@ -1,0 +1,156 @@
+extends RefCounted
+## Abstract board-game rules. Strength and territory are unitless game values.
+
+const OCCUPATION_TURNS = 5
+
+static func controller(game, sector: int) -> int:
+	return int(game.occupations.get(sector, {}).get("nation", game.owner[sector]))
+
+static func route(game, source: int, target: int, faction: int, contested: bool) -> Array[int]:
+	if source < 0 or target < 0 or source >= game.owner.size() or target >= game.owner.size():
+		return []
+	if controller(game, source) != faction:
+		return []
+	var target_faction = controller(game, target)
+	if target_faction != faction and (not contested or not game.wars.has(target_faction)):
+		return []
+	var frontier: Array[int] = [source]
+	var parents = {source: -1}
+	var cursor = 0
+	while cursor < frontier.size():
+		var current = frontier[cursor]
+		cursor += 1
+		if current == target:
+			var result: Array[int] = [target]
+			while result[0] != source:
+				result.push_front(int(parents[result[0]]))
+			return result
+		for item in game.world.sectors[current].adj:
+			var neighbor = int(item)
+			if not parents.has(neighbor) and (neighbor == target or controller(game, neighbor) == faction):
+				parents[neighbor] = current
+				frontier.append(neighbor)
+	return []
+
+static func unit_strength(unit: Dictionary) -> int:
+	var groups = unit.get("groups", {})
+	return 3 if groups.is_empty() else int(groups.get("Line", 0)) * 3 + int(groups.get("Mobile", 0)) * 5 + int(groups.get("Support", 0)) * 4
+
+static func player_strength(game, sector: int) -> int:
+	var result = 0
+	for unit in game.units.values():
+		if int(unit.sector) == sector:
+			result += unit_strength(unit)
+	return result
+
+static func rival_strength(game, sector: int) -> int:
+	return int(game.rival_guard.get(sector, 4 if game.world.sectors[sector].capital else 2))
+
+static func resolve_orders(game):
+	var assaults: Dictionary = {}
+	for id in game.orders.keys():
+		var target = int(game.orders[id])
+		if not game.units.has(id):
+			game.orders.erase(id)
+			continue
+		var source = int(game.units[id].sector)
+		var path = route(game, source, target, game.nation, true)
+		if path.size() < 2:
+			game.orders.erase(id)
+			if path.is_empty():
+				game.record_event(source, "%s order cancelled: destination is unreachable" % game.units[id].name)
+			continue
+		var step = path[1]
+		if controller(game, step) == game.nation:
+			game.units[id].sector = step
+			if step == target:
+				game.orders.erase(id)
+				game.record_event(step, "%s arrived in %s" % [game.units[id].name, game.world.sectors[step].n])
+		else:
+			if not assaults.has(step):
+				assaults[step] = []
+			assaults[step].append(id)
+			game.orders.erase(id)
+	for sector in assaults:
+		var strength = 0
+		for id in assaults[sector]:
+			strength += unit_strength(game.units[id])
+		if strength > rival_strength(game, sector):
+			game.rival_guard.erase(sector)
+			set_control(game, sector, game.nation)
+			for id in assaults[sector]:
+				game.units[id].sector = sector
+		else:
+			game.record_event(sector, "Contest for %s failed · %d vs %d strength" % [game.world.sectors[sector].n, strength, rival_strength(game, sector)])
+
+static func set_control(game, sector: int, faction: int):
+	if int(game.owner[sector]) == faction:
+		game.occupations.erase(sector)
+		game.record_event(sector, "%s regained control of %s" % [game.world.nations[faction].n, game.world.sectors[sector].n])
+	else:
+		game.occupations[sector] = {"nation": faction, "turns": 0}
+		game.record_event(sector, "%s began occupying %s" % [game.world.nations[faction].n, game.world.sectors[sector].n])
+
+static func run_rivals(game):
+	var nations: Dictionary = {}
+	for sector in range(game.owner.size()):
+		var faction = controller(game, sector)
+		if faction == game.nation:
+			continue
+		if not nations.has(faction):
+			nations[faction] = []
+		nations[faction].append(sector)
+		if (game.day + sector) % 5 == 0:
+			var site = game.buildings.get(str(sector), {})
+			var kind = "Farm" if (game.day + sector) % 2 == 0 else "Factory"
+			site[kind] = mini(5, int(site.get(kind, 0)) + 1)
+			game.buildings[str(sector)] = site
+	for faction in nations:
+		if not game.wars.has(faction):
+			continue
+		var candidates: Array = []
+		for sector in nations[faction]:
+			for neighbor_id in game.world.sectors[sector].adj:
+				var neighbor = int(neighbor_id)
+				if controller(game, neighbor) == game.nation:
+					candidates.append([sector, neighbor])
+		if candidates.is_empty():
+			continue
+		var pair = candidates[(game.day + int(faction)) % candidates.size()]
+		var source = int(pair[0])
+		var target = int(pair[1])
+		var guard = mini(12, rival_strength(game, source) + 1)
+		game.rival_guard[source] = guard
+		var defense = player_strength(game, target) + (2 if game.world.sectors[target].capital else 0)
+		if (game.day + int(faction)) % 3 != 0 or guard < defense + 3:
+			continue
+		var retreat = -1
+		for neighbor_id in game.world.sectors[target].adj:
+			var neighbor = int(neighbor_id)
+			if controller(game, neighbor) == game.nation:
+				retreat = neighbor
+				break
+		for id in game.units.keys():
+			if int(game.units[id].sector) != target:
+				continue
+			game.orders.erase(id)
+			if retreat >= 0:
+				game.units[id].sector = retreat
+			else:
+				game.units.erase(id)
+		game.rival_guard[source] = maxi(1, guard - 3)
+		game.rival_guard[target] = 3
+		set_control(game, target, int(faction))
+
+static func advance_occupations(game):
+	for sector in game.occupations.keys():
+		var entry = game.occupations[sector]
+		if int(entry.nation) == game.nation and player_strength(game, sector) <= 0:
+			game.occupations.erase(sector)
+			game.record_event(sector, "Occupation ended in %s without a garrison" % game.world.sectors[sector].n)
+			continue
+		entry.turns = int(entry.turns) + 1
+		if int(entry.turns) >= OCCUPATION_TURNS:
+			game.owner[sector] = int(entry.nation)
+			game.occupations.erase(sector)
+			game.record_event(sector, "%s joined %s after %d turns of occupation" % [game.world.sectors[sector].n, game.world.nations[entry.nation].n, OCCUPATION_TURNS])

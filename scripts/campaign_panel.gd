@@ -1,4 +1,5 @@
 extends AcceptDialog
+const ProductionPanel = preload("res://scripts/production_panel.gd")
 
 signal updated
 signal formation_selected(id: int)
@@ -17,6 +18,13 @@ var sell: Button
 var research_summary: Label
 var research_buttons: Dictionary = {}
 var history: Label
+var scenario_summary: Label
+var continue_campaign: Button
+var production
+var selected_sector = -1
+var formation_ids: Array = []
+var standings_label: Label
+var recent_events: Label
 var formations: OptionButton
 var formation_summary: Label
 var focus_formation: Button
@@ -80,20 +88,56 @@ func setup(campaign):
 		game.orders.erase(formations.get_selected_id())
 		updated.emit()
 		refresh_formation())
+	var factories = add_tab(tabs, "Production")
+	production = ProductionPanel.new()
+	factories.add_child(production)
+	production.setup()
+	production.changed.connect(func():
+		updated.emit()
+		refresh())
 	var dispatches = add_tab(tabs, "Chronicle")
+	scenario_summary = paragraph(dispatches)
+	continue_campaign = action(dispatches, "Continue campaign", func():
+		game.resume_sandbox(Time.get_unix_time_from_system())
+		updated.emit()
+		refresh())
+	standings_label = paragraph(dispatches)
+	recent_events = paragraph(dispatches)
 	history = paragraph(dispatches)
 	set_campaign(campaign)
 
 func set_campaign(campaign):
 	game = campaign
+	refresh_partners()
+	market_status.text = ""
+	formations.clear()
+	formation_ids.clear()
+	selected_sector = game.home
+	production.set_campaign(game)
+	refresh()
+
+func refresh_partners():
+	var previous = trade_partner()
+	var eligible = []
+	for nation in game.world.nations:
+		var id = int(nation.id)
+		if game.valid_partner(id):
+			eligible.append(id)
+	var same = partner.item_count == eligible.size()
+	if same:
+		for index in range(eligible.size()):
+			if partner.get_item_id(index) != eligible[index]:
+				same = false
+				break
+	if same:
+		return
 	partner.clear()
 	for nation in game.world.nations:
 		var id = int(nation.id)
 		if game.valid_partner(id):
 			partner.add_item(str(nation.n), id)
-	market_status.text = ""
-	formations.clear()
-	refresh()
+			if id == previous:
+				partner.select(partner.item_count - 1)
 
 func add_tab(tabs: TabContainer, tab_name: String) -> VBoxContainer:
 	var scroller = ScrollContainer.new()
@@ -143,6 +187,17 @@ func transact(buying: bool):
 	refresh()
 
 func refresh():
+	refresh_partners()
+	production.sector = selected_sector
+	production.refresh()
+	if game.scenario.is_empty():
+		scenario_summary.text = "Reach Industry II in 30 turns. Integrate four new sectors, or produce 12 materials per turn with 20 food and 12 fuel in reserve."
+	elif not str(game.scenario.result).is_empty():
+		scenario_summary.text = str(game.scenario.result)
+	else:
+		var gained = game.owner.count(game.nation) - int(game.scenario.initial_territories)
+		scenario_summary.text = "Campaign objective · %d/4 additional sectors · Industry %d/2 · %d turns left" % [gained, game.research.Industry, maxi(0, int(game.scenario.deadline) - game.day)]
+	continue_campaign.visible = game.ended
 	var report = game.economy_report()
 	var summary = PackedStringArray([
 		"Treasury  %d credits · Base income +%d next turn" % [game.credits, report.income],
@@ -163,10 +218,10 @@ func refresh():
 	var pending = bool(relation.get("pending", false))
 	relationship_status.text = "Agreement active · reduced trade costs" if has_agreement else (
 		"Agreement awaiting the next turn" if pending else "Trade %d/10 units with this partner to offer an agreement" % mini(10, volume))
-	agreement.disabled = counterpart < 0 or volume < 10 or pending or has_agreement
+	agreement.disabled = game.ended or counterpart < 0 or volume < 10 or pending or has_agreement
 	market_quote.text = "Shared market  %d %s available\nBuy for %d credits · Sell for %d credits" % [game.market_stock[selected], selected.to_lower(), purchase, proceeds]
-	buy.disabled = game.credits < purchase or int(game.market_stock[selected]) < amount
-	sell.disabled = int(game.stockpiles[selected]) < amount or int(game.market_stock[selected]) + amount > 100
+	buy.disabled = game.ended or counterpart < 0 or game.credits < purchase or int(game.market_stock[selected]) < amount
+	sell.disabled = game.ended or counterpart < 0 or int(game.stockpiles[selected]) < amount or int(game.market_stock[selected]) + amount > 100
 	var project = game.active_research()
 	research_summary.text = "Industry improves materials output, infrastructure expands grid capacity, and economy raises daily income."
 	if not project.is_empty():
@@ -176,8 +231,19 @@ func refresh():
 		var control: Button = research_buttons[branch]
 		var level = int(game.research[branch])
 		var research_nodes = game.RESEARCH[branch]
-		control.disabled = level >= research_nodes.size() or not project.is_empty() or game.credits < game.research_cost(branch)
+		control.disabled = game.ended or level >= research_nodes.size() or not project.is_empty() or game.credits < game.research_cost(branch)
 		control.text = "%s · All %d projects complete" % [branch, level] if level >= research_nodes.size() else "%s · %s · %d credits (%d/%d)" % [branch, research_nodes[level], game.research_cost(branch), level, research_nodes.size()]
+	var ranking = PackedStringArray(["Faction standings"])
+	var rank = 1
+	for row in game.standings():
+		if rank <= 5 or int(row.nation) == game.nation:
+			ranking.append("%d. %s · %d controlled · %d development" % [rank, game.world.nations[row.nation].n, row.sectors, row.development])
+		rank += 1
+	standings_label.text = "\n".join(ranking)
+	var dispatch = PackedStringArray(["Recent events"])
+	for event in game.events.slice(0, 8):
+		dispatch.append("Day %d · %s" % [event.day, event.text])
+	recent_events.text = "\n".join(dispatch) if dispatch.size() > 1 else ""
 	var reports = PackedStringArray()
 	for entry in game.chronicle:
 		reports.append("DAY %d   +%d credits → %d treasury\n%d territories · %d formations\nFood %d · Fuel %d · Materials %d\nUnmet demand  %d food · %d fuel" % [
@@ -185,7 +251,8 @@ func refresh():
 			entry.stockpiles.Food, entry.stockpiles.Fuel, entry.stockpiles.Materials, entry.shortages.Food, entry.shortages.Fuel])
 	history.text = "The first campaign report appears when a daily turn resolves." if reports.is_empty() else "\n\n".join(reports)
 	var selected_formation = formations.get_selected_id()
-	if formations.item_count != game.units.size():
+	if formation_ids != game.units.keys():
+		formation_ids = game.units.keys()
 		formations.clear()
 		for id in game.units:
 			formations.add_item(str(game.units[id].name), int(id))
@@ -201,7 +268,7 @@ func refresh_formation():
 	formation_summary.text = "Recruit a formation in an owned territory." if not available else "Current sector  %s" % game.world.sectors[game.units[id].sector].n
 	if available and game.orders.has(id):
 		var destination = int(game.orders[id])
-		var route = game.domestic_route(int(game.units[id].sector), destination)
+		var route = game.order_route(id, destination)
 		if route.size() >= 2:
 			var names = PackedStringArray()
 			for sector in route:

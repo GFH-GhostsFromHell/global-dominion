@@ -16,9 +16,12 @@ var dragged: bool = false
 var touch_points: Dictionary = {}
 var pinch: bool = false
 var political: bool = true
+var replay_index = -1
+var compare_replay = false
 var label_font = ThemeDB.fallback_font
 func setup(campaign):
 	game = campaign
+	replay_index = -1
 	shapes.clear()
 	unit = -1
 	drag_unit = -1
@@ -78,11 +81,19 @@ func _draw():
 		return
 	draw_rect(Rect2(Vector2.ZERO,size),Color("172d39"))
 	draw_texture_rect(texture,Rect2(screen(Vector2(0,-15)),Vector2(900,450)*scale_factor()),false)
+	var frame = game.replay[replay_index] if replay_index >= 0 else {}
+	var prior_frame = game.replay[replay_index - 1] if replay_index > 0 and compare_replay else {}
 	for i in range(shapes.size()):
-		var own = int(game.owner[i]) == game.nation
-		var color = Color.from_hsv(fmod(float(game.owner[i])*0.618,1.0),0.35,0.74,0.37) if political else Color(0,0,0,0)
-		if own and political:
+		var control = int(frame.control[i]) if not frame.is_empty() else game.controller(i)
+		var original = int(frame.owners[i]) if not frame.is_empty() else int(game.owner[i])
+		var changed_control = not prior_frame.is_empty() and (int(prior_frame.control[i]) != control or int(prior_frame.owners[i]) != original)
+		var color = Color.from_hsv(fmod(float(control)*0.618,1.0),0.35,0.74,0.37)
+		if control == game.nation:
 			color = Color(0.28,0.72,0.47,0.48)
+		if control != original:
+			color = color.lerp(Color(0.92,0.53,0.21,0.68), 0.5)
+		if changed_control:
+			color = Color(0.95,0.69,0.25,0.73)
 		for poly in shapes[i]:
 			var points = PackedVector2Array()
 			var bounds = Rect2(screen(poly[0]),Vector2.ZERO)
@@ -92,7 +103,7 @@ func _draw():
 				bounds = bounds.expand(q)
 			if not bounds.intersects(Rect2(Vector2.ZERO,size)):
 				continue
-			if political:
+			if political or replay_index >= 0:
 				draw_colored_polygon(points,color)
 			points.append(points[0])
 			draw_polyline(points,Color("e3c783") if i == selected else Color(0.09,0.16,0.15,0.62),2.5 if i == selected else 0.8,true)
@@ -118,6 +129,8 @@ func _draw():
 			var p = screen(Vector2(float(n.xy[0]),float(n.xy[1])))
 			if str(n.iso) in ["CAN","USA","BRA","RUS","CHN","AUS","IND","ZAF","DZA"]:
 				draw_string(label_font,p,str(n.n).to_upper(),HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("f2e7ca"))
+	if replay_index >= 0:
+		return
 	# Map-level development markers: no world-scale 3D meshes.
 	for sid in game.buildings:
 		var p = screen(position_of(int(sid)))
@@ -145,7 +158,7 @@ func _draw():
 				slot += 1
 	for id in game.orders:
 		if game.units.has(id):
-			var route = game.domestic_route(int(game.units[id].sector), int(game.orders[id]))
+			var route = game.order_route(int(id), int(game.orders[id]))
 			for hop in range(1, route.size()):
 				draw_order(screen(position_of(route[hop - 1])), screen(position_of(route[hop])), Color("96d4ed"))
 	if dragging and dragged and drag_unit >= 0 and game.units.has(drag_unit):
@@ -168,7 +181,7 @@ func begin(p: Vector2):
 	dragged = false
 	down = p
 	last = p
-	drag_unit = unit_at(p)
+	drag_unit = unit_at(p) if replay_index < 0 else -1
 func move(p: Vector2):
 	if not dragging:
 		return
@@ -186,7 +199,7 @@ func finish(p: Vector2):
 		var target = sector_at(p)
 		queue_destination(target)
 	elif not dragged:
-		var hit = unit_at(p)
+		var hit = unit_at(p) if replay_index < 0 else -1
 		if hit >= 0:
 			unit = hit
 			selected = int(game.units[hit].sector)
@@ -194,7 +207,7 @@ func finish(p: Vector2):
 			var target = sector_at(p)
 			if target >= 0:
 				selected = target
-				if unit >= 0:
+				if unit >= 0 and replay_index < 0:
 					queue_destination(target)
 	dragging = false
 	drag_unit = -1
@@ -202,10 +215,13 @@ func finish(p: Vector2):
 	queue_redraw()
 func queue_destination(target: int):
 	if not game.queue_move(unit, target):
-		notice.emit("No route through owned territories to that destination.")
+		notice.emit("No controlled route to this destination. Foreign sectors require an active conflict.")
 	elif game.orders.has(unit):
-		var route = game.domestic_route(int(game.units[unit].sector), target)
-		notice.emit("Transfer queued · %d daily turns to arrival." % (route.size() - 1))
+		var route = game.order_route(unit, target)
+		if game.controller(target) == game.nation:
+			notice.emit("Transfer queued · %d daily turns to arrival." % (route.size() - 1))
+		else:
+			notice.emit("Contest queued · %d daily turns to reach the sector." % (route.size() - 1))
 	else:
 		notice.emit("Transfer cleared.")
 func _gui_input(event):

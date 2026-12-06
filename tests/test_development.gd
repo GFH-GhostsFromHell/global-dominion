@@ -31,6 +31,8 @@ func _initialize():
 	print("PASS: local save and restore")
 	verify_campaign_loop()
 	print("PASS: turn clock, economy, diplomacy, research, transfers and save upgrades")
+	verify_complete_campaign()
+	print("PASS: production, formation training, rival response, occupation, replay and campaign outcomes")
 	quit()
 
 func verify_campaign_loop():
@@ -73,6 +75,8 @@ func verify_campaign_loop():
 	var legacy = {"schema": Saves.SCHEMA, "nation": game.nation}
 	for field in Saves.FIELDS:
 		legacy[field] = game.get(field)
+	legacy.buildings = game.buildings.duplicate(true)
+	legacy.buildings["0.0"] = {"Settlement": 4, "Factory": 1}
 	var writer = FileAccess.open(path, FileAccess.WRITE)
 	assert(writer != null)
 	writer.store_var(legacy, false)
@@ -80,7 +84,65 @@ func verify_campaign_loop():
 	var migrated = Campaign.new(world, 0)
 	assert(Saves.restore_campaign(migrated, path))
 	assert(migrated.day == game.day and migrated.units == game.units)
+	assert(migrated.buildings["0"].Settlement == 2 and migrated.buildings["0"].Factory == 1)
+	assert(not migrated.buildings.has("0.0"))
 	assert(migrated.chronicle.is_empty() and migrated.stockpiles.Food == 18)
 	assert(Saves.nation_path(0, 0) == Saves.SAVE_PATH)
 	assert(Saves.nation_path(1, 0) != Saves.SAVE_PATH)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func verify_complete_campaign():
+	var world = {
+		"nations": [{"n": "Aurora"}, {"n": "Boreal"}],
+		"sectors": [
+			{"id": 0, "n": "Capital", "nation": 0, "capital": true, "adj": [1]},
+			{"id": 1, "n": "Frontier", "nation": 1, "capital": false, "adj": [0, 2]},
+			{"id": 2, "n": "Rival capital", "nation": 1, "capital": true, "adj": [1]},
+		],
+	}
+	var game = Campaign.new(world, 0)
+	game.buildings["0"]["Factory"] = 1
+	assert(game.Production.queue_production(game, 0, "Kits", 100))
+	assert(not game.Production.queue_production(game, 0, "Vehicles", 100))
+	game.finish_projects(200)
+	assert(game.equipment.Kits == 14)
+	var design = {"name": "Frontier force", "Line": 3, "Mobile": 1, "Support": 0}
+	assert(game.save_template(design))
+	assert(game.Production.queue_training(game, 0, design, 200))
+	assert(not game.Production.queue_training(game, 0, design, 200))
+	game.finish_projects(400)
+	assert(game.units[2].name == "Frontier force" and game.Conflict.unit_strength(game.units[2]) == 14)
+	assert(game.equipment.Kits == 7 and game.equipment.Vehicles == 2)
+	assert(not game.queue_move(2, 1))
+	assert(game.declare_conflict(1) and not game.valid_partner(1))
+	assert(game.queue_move(2, 1))
+	game.resolve(500)
+	assert(game.controller(1) == game.nation and int(game.owner[1]) == 1)
+	assert(game.occupations[1].turns == 1 and not game.owns(1))
+	assert(game.replay[0].control[1] == 1 and game.replay[1].control[1] == 0)
+	assert(not game.offer_peace(1))
+	var path = "user://full-campaign-test-%d.save" % Time.get_ticks_usec()
+	assert(Saves.save_campaign(game, path))
+	var loaded = Campaign.new(world, 0)
+	assert(Saves.restore_campaign(loaded, path))
+	assert(loaded.equipment == game.equipment and loaded.templates == game.templates)
+	assert(loaded.replay == game.replay and loaded.occupations == game.occupations and loaded.wars == game.wars)
+	for _turn in range(4):
+		loaded.resolve(loaded.next_turn_at)
+	assert(loaded.owner[1] == 0 and loaded.owns(1) and not loaded.occupations.has(1))
+	assert(loaded.offer_peace(1) and loaded.valid_partner(1))
+	assert(loaded.standings().size() == 2)
+	loaded.day = int(loaded.scenario.deadline) - 1
+	loaded.resolve(loaded.next_turn_at)
+	assert(loaded.ended and not str(loaded.scenario.result).is_empty())
+	loaded.resume_sandbox(900)
+	assert(not loaded.ended and loaded.scenario.sandbox)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+	var defense = Campaign.new(world, 0)
+	assert(defense.declare_conflict(1))
+	defense.rival_guard[1] = 9
+	defense.day = 1
+	defense.resolve(500)
+	assert(defense.controller(0) == 1 and defense.ended)
+	assert(str(defense.scenario.result).begins_with("Defeat"))

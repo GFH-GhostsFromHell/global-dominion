@@ -80,7 +80,10 @@ static func restore_campaign(game, path: String = SAVE_PATH) -> bool:
 		if not valid_campaign_extension(game, state):
 			continue
 		for field in FIELDS:
-			game.set(field,state[field])
+			var value = state[field]
+			if field == "buildings" or field == "damage":
+				value = normalize_sector_keys(game, value)
+			game.set(field, value)
 		for field in game.SAVED_CAMPAIGN_FIELDS:
 			if state.has(field):
 				game.set(field, state[field])
@@ -104,6 +107,57 @@ static func valid_campaign_extension(game, state: Dictionary) -> bool:
 				return false
 			if field == "research" and value > game.RESEARCH[key].size():
 				return false
+	if state.has("wars"):
+		for rival in state.wars:
+			if not valid_rival(game, rival):
+				return false
+	if state.has("occupations"):
+		for sector in state.occupations:
+			var occupation = state.occupations[sector]
+			if not valid_sector(game, sector) or not occupation is Dictionary:
+				return false
+			var faction = occupation.get("nation")
+			var turns = occupation.get("turns")
+			if not faction is int or faction < 0 or faction >= game.world.nations.size() or faction == state.owner[sector]:
+				return false
+			if not turns is int or turns < 0 or turns >= game.Conflict.OCCUPATION_TURNS:
+				return false
+	if state.has("rival_guard"):
+		for sector in state.rival_guard:
+			var strength = state.rival_guard[sector]
+			if not valid_sector(game, sector) or not strength is int or strength < 1 or strength > 12:
+				return false
+	if state.has("equipment"):
+		for kind in game.Production.RECIPES:
+			var quantity = state.equipment.get(kind)
+			if not quantity is int or quantity < 0:
+				return false
+	if state.has("templates"):
+		if state.templates.is_empty() or state.templates.size() > 12:
+			return false
+		for template in state.templates:
+			if not template is Dictionary or not game.Production.valid_template(template):
+				return false
+	if state.has("replay"):
+		if state.replay.size() > 61:
+			return false
+		var last_day = 0
+		for frame in state.replay:
+			if not frame is Dictionary or not frame.get("day") is int or frame.day <= last_day:
+				return false
+			last_day = frame.day
+			for field in ["owners", "control"]:
+				if not frame.get(field) is Array or frame[field].size() != game.world.sectors.size():
+					return false
+				for faction in frame[field]:
+					if not faction is int or faction < 0 or faction >= game.world.nations.size():
+						return false
+	if state.has("scenario") and not state.scenario.is_empty():
+		var scenario = state.scenario
+		if not scenario.get("initial_territories") is int or not scenario.get("deadline") is int or not scenario.get("result") is String or not scenario.get("sandbox") is bool:
+			return false
+	if state.get("ended", false) and state.get("scenario", {}).is_empty():
+		return false
 	if state.has("partners"):
 		for partner in state.partners:
 			var relationship = state.partners[partner]
@@ -126,3 +180,26 @@ static func valid_campaign_extension(game, state: Dictionary) -> bool:
 					if not entry[key].get(resource) is int:
 						return false
 	return true
+
+static func valid_rival(game, faction) -> bool:
+	return faction is int and faction >= 0 and faction < game.world.nations.size() and faction != game.nation
+
+static func valid_sector(game, sector) -> bool:
+	return sector is int and sector >= 0 and sector < game.world.sectors.size()
+
+static func normalize_sector_keys(game, records: Dictionary) -> Dictionary:
+	var normalized = {}
+	for key in records:
+		var text = str(key)
+		if not text.is_valid_float():
+			continue
+		var numeric = float(text)
+		if not is_finite(numeric) or numeric != floor(numeric) or numeric < 0 or numeric >= game.world.sectors.size():
+			continue
+		var id = str(int(numeric))
+		if not records[key] is Dictionary:
+			continue
+		if not normalized.has(id):
+			normalized[id] = {}
+		normalized[id].merge(records[key], text == id)
+	return normalized

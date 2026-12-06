@@ -1,0 +1,52 @@
+name: Import prepared native source
+on:
+  push:
+    branches: [main]
+    paths: ['Global_Dominion_GitHub_Ready_015.zip']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: source-import
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and extract original project
+        run: |
+          set -euo pipefail
+          test ! -e project.godot
+          echo '8bc2a69d762283aecac933ff48018f25efda5742719f61ac7910a3d4630cd360  Global_Dominion_GitHub_Ready_015.zip' | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import shutil
+          with ZipFile('Global_Dominion_GitHub_Ready_015.zip') as z:
+              for member in z.infolist():
+                  p = Path(member.filename)
+                  if p.is_absolute() or '..' in p.parts:
+                      raise ValueError('Invalid archive path')
+                  if p.parts[0] in ('.github', '.git') or member.is_dir():
+                      continue
+                  p.parent.mkdir(parents=True, exist_ok=True)
+                  with z.open(member) as src, p.open('wb') as dst:
+                      shutil.copyfileobj(src, dst)
+          PY
+          python3 tests/check_data.py
+      - name: Commit source files
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm Global_Dominion_GitHub_Ready_015.zip
+          git add .gitignore README.md BUILD.md WINDOWS_BUILD.md GITHUB_RELEASES.md Build-Android.cmd Build-Windows.cmd Build-Windows.ps1 GlobalDominion.iss assets export_presets.cfg main.tscn project.godot release scripts tests
+          git commit -m 'Import Global Dominion native 0.15 source and geographic assets'
+          git push origin HEAD:main
+      - name: Start Windows and Android preview build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build.yml --ref main -f publish=false

@@ -3,12 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a Windows-only prerelease without changing the standard downloads
+        description: Publish a Windows update while preserving the existing Android release
         type: boolean
         default: false
   push:
     branches: [main]
     paths:
+      - '.github/workflows/windows-release.yml'
       - 'project.godot'
       - 'scripts/**'
       - 'assets/**'
@@ -49,6 +50,7 @@ jobs:
           timeout 60 godot --headless --path . --script res://tests/test_development.gd 2>&1 | tee /tmp/test.log
           grep -F 'PASS: local development, disruption and repair' /tmp/test.log
           grep -F 'PASS: local save and restore' /tmp/test.log
+          grep -F 'PASS: persistent city plot construction' /tmp/test.log
           if grep -E 'SCRIPT ERROR|Parse Error' /tmp/test.log; then exit 1; fi
           timeout 60 godot --headless --path . --quit-after 20 2>&1 | tee /tmp/smoke.log
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/smoke.log; then exit 1; fi
@@ -100,7 +102,7 @@ jobs:
           path: dist/GlobalDominion-Setup.exe
           if-no-files-found: error
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-windows]')))
     needs: [export, installer]
     runs-on: ubuntu-24.04
     permissions:
@@ -129,6 +131,14 @@ jobs:
             exit 1
           fi
           export version build tag
+          mkdir -p previous
+          previous_tag=$(gh release view --json tagName --jq .tagName)
+          gh release download "$previous_tag" --pattern manifest.json --dir previous
+          if python3 -c 'import json; assert "android" in json.load(open("previous/manifest.json"))'; then
+            gh release download "$previous_tag" --pattern GlobalDominion.apk --dir previous
+            python3 -c 'import hashlib,json; from pathlib import Path; assert hashlib.sha256(Path("previous/GlobalDominion.apk").read_bytes()).hexdigest() == json.load(open("previous/manifest.json"))["android"]["sha256"]'
+            cp previous/GlobalDominion.apk dist/
+          fi
           python3 - <<'PY'
           import hashlib, json, os
           from pathlib import Path
@@ -136,7 +146,12 @@ jobs:
           url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['tag']}/{name}"
           digest = hashlib.sha256(Path('dist',name).read_bytes()).hexdigest()
           data = {'windows': {'version':os.environ['version'], 'build':int(os.environ['build']), 'url':url, 'sha256':digest}}
+          previous = json.loads(Path('previous/manifest.json').read_text())
+          if 'android' in previous:
+              data['android'] = previous['android']
           Path('dist/manifest.json').write_text(json.dumps(data,indent=2)+'\n')
           PY
-          (cd dist && sha256sum GlobalDominion.exe GlobalDominion-Setup.exe manifest.json > SHA256SUMS.txt)
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "Global Dominion $version — Windows prototype" --notes 'Offline native prototype. Windows binaries are unsigned. The installer supports in-place upgrades and the game includes local autosave and an opt-in verified updater.' dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/manifest.json dist/SHA256SUMS.txt
+          (cd dist && sha256sum *.exe *.json $(find . -maxdepth 1 -name '*.apk' -printf '%f ') > SHA256SUMS.txt)
+          assets=(dist/GlobalDominion.exe dist/GlobalDominion-Setup.exe dist/manifest.json dist/SHA256SUMS.txt)
+          if [[ -f dist/GlobalDominion.apk ]]; then assets+=(dist/GlobalDominion.apk); fi
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "Global Dominion $version — Windows update" --notes 'Windows update with interactive city construction. The previous Android release is retained unchanged where available; Android signing credentials must be restored before a new Android build. Windows binaries are unsigned.' "${assets[@]}"

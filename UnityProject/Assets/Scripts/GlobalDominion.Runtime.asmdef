@@ -1,0 +1,7 @@
+{
+  "name": "GlobalDominion.Runtime",
+  "references": [
+    "Unity.Newtonsoft.Json"
+  ],
+  "autoReferenced": true
+}

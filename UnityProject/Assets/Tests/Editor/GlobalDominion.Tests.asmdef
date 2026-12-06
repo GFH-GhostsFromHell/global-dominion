@@ -1,0 +1,12 @@
+{
+  "name": "GlobalDominion.Tests",
+  "references": [
+    "GlobalDominion.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

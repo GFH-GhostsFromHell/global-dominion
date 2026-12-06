@@ -1,0 +1,7 @@
+# Global Dominion — Unity migration candidate
+
+Unity 6000.0.35f1, URP package installed (pipeline asset still to be configured). Open this subfolder in Unity Hub with Windows and Android build support. Use Global Dominion > Create playable scene, then Play. The runtime creates the map and interface. Build menus export Windows and a separately identified Android preview. Do not replace the production Android signing identity.
+
+Implemented source: original 1,276 territories and 176 nations, polygon meshes and territory selection, pan/zoom, 3D plots with procedurally assembled buildings, construction and upgrades, connected campaign economy, trade, research, movement, basic capture and damage, AI development, JSON persistence and edit-mode tests. This is a migration candidate, not a finished or verified build. Godot main and its saves are untouched. Unity saves use a new file format; import remains outstanding.
+
+Next acceptance gates: run Unity tests and both builds; profile meshes on Android; configure URP render pipeline and replace provisional GUI and procedural primitive assets; nation selection, diplomacy, full rival military simulation, connected transport and supply, terrain, missions, sound, updater, save migration, signed APK and installer. No public release until tests and playability are verified.

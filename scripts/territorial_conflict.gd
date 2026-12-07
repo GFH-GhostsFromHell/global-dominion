@@ -102,12 +102,8 @@ static func run_rivals(game):
 		if not nations.has(faction):
 			nations[faction] = []
 		nations[faction].append(sector)
-		if (game.day + sector) % 5 == 0:
-			var site = game.buildings.get(str(sector), {})
-			var kind = "Farm" if (game.day + sector) % 2 == 0 else "Factory"
-			site[kind] = mini(5, int(site.get(kind, 0)) + 1)
-			game.buildings[str(sector)] = site
 	for faction in nations:
+		develop_rival(game,int(faction),nations[faction])
 		if not game.wars.has(faction):
 			continue
 		var candidates: Array = []
@@ -180,3 +176,44 @@ static func choose_frontier(game, candidates: Array, faction: int) -> Array:
 			best_score = score
 			best = pair
 	return best
+
+# Each rival earns and spends its own credits and materials. One regional investment
+# per day keeps development bounded even on very large maps.
+static func develop_rival(game, faction: int, sectors: Array):
+	var budget: Dictionary = game.rival_economies.get(faction, {"credits":40,"materials":8})
+	var farms = 0.0
+	var factories = 0.0
+	var power = 0.0
+	var settlements = 0.0
+	for sector in sectors:
+		farms += game.output_level(int(sector),"Farm")
+		factories += game.output_level(int(sector),"Factory")
+		power += game.output_level(int(sector),"Power station")
+		settlements += game.output_level(int(sector),"Settlement")
+	var efficiency = minf(1.0,(2.0+power*5.0)/maxf(1.0,factories*2.0+settlements))
+	budget.credits = mini(500,int(budget.credits)+4+mini(20,sectors.size())+int(factories*efficiency))
+	budget.materials = mini(100,int(budget.materials)+1+int(factories*efficiency))
+	game.rival_economies[faction] = budget
+	if budget.credits < 15 or budget.materials < 2:
+		return
+	var priority = ["Factory","Farm","Power station","Settlement","Road"]
+	if farms*4.0 < settlements+1.0:
+		priority = ["Farm","Power station","Factory","Settlement","Road"]
+	elif efficiency < 0.8:
+		priority = ["Power station","Factory","Farm","Settlement","Road"]
+	for kind in priority:
+		var chosen = -1
+		var lowest = 6
+		for sector in sectors:
+			var level = int(game.buildings.get(str(sector),{}).get(kind,0))
+			if level < lowest and level < game.MAX_LEVEL:
+				chosen = int(sector)
+				lowest = level
+		if chosen < 0:
+			continue
+		var site: Dictionary = game.buildings.get(str(chosen),{})
+		site[kind] = lowest+1
+		game.buildings[str(chosen)] = site
+		budget.credits -= 15
+		budget.materials -= 2
+		return

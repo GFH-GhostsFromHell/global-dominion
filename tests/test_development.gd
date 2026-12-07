@@ -45,6 +45,8 @@ func _initialize():
 	print("PASS: campaign objectives and regional dashboard")
 	verify_frontier_priority()
 	print("PASS: rival frontier prioritization")
+	verify_rival_economy()
+	print("PASS: independent rival development budgets")
 	quit()
 
 func verify_campaign_loop():
@@ -283,3 +285,24 @@ func verify_frontier_priority():
 	assert(game.Conflict.choose_frontier(game,[[2,0],[2,1]],1) == [2,1])
 	game.units[1].sector = 1
 	assert(game.Conflict.choose_frontier(game,[[2,0],[2,1]],1) == [2,0])
+
+func verify_rival_economy():
+	var world = {"nations":[{"n":"Aurora"},{"n":"Boreal"}],"sectors":[
+		{"id":0,"n":"Capital","nation":0,"capital":true,"adj":[1]},
+		{"id":1,"n":"Rival","nation":1,"capital":true,"adj":[0]}]}
+	var game = Campaign.new(world,0)
+	game.Conflict.develop_rival(game,1,[1])
+	assert(game.buildings["1"].Farm == 1)
+	assert(game.rival_economies[1].credits == 30)
+	assert(game.rival_economies[1].materials == 7)
+	game.rival_economies[1] = {"credits":0,"materials":0}
+	var before = game.buildings["1"].duplicate()
+	game.Conflict.develop_rival(game,1,[1])
+	assert(game.buildings["1"] == before)
+	assert(game.credits == 120)
+	var path = "user://rival-budget-%d.save" % Time.get_ticks_usec()
+	assert(Saves.save_campaign(game,path))
+	var restored = Campaign.new(world,0)
+	assert(Saves.restore_campaign(restored,path))
+	assert(restored.rival_economies == game.rival_economies)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))

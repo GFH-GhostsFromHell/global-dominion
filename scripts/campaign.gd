@@ -29,12 +29,14 @@ const SAVED_CAMPAIGN_FIELDS = {
 	"ended": TYPE_BOOL, "city_plots": TYPE_DICTIONARY,
 	"play_speed": TYPE_INT, "play_progress": TYPE_FLOAT, "play_time": TYPE_FLOAT,
 	"claimed_objectives": TYPE_ARRAY,
+	"rival_economies": TYPE_DICTIONARY,
 }
 var next_turn_at: float = 0
 var play_speed: int = 0
 var play_progress: float = 0.0
 var play_time: float = 0.0
 var claimed_objectives: Array = []
+var rival_economies: Dictionary = {}
 var stockpiles: Dictionary = {"Food": 18, "Fuel": 10, "Materials": 12}
 var market_stock: Dictionary = {"Food": 60, "Fuel": 40, "Materials": 40}
 var research: Dictionary = {"Industry": 0, "Infrastructure": 0, "Economy": 0}

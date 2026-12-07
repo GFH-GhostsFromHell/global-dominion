@@ -94,6 +94,15 @@ static func valid_campaign_extension(game, state: Dictionary) -> bool:
 	for field in game.SAVED_CAMPAIGN_FIELDS:
 		if state.has(field) and typeof(state[field]) != game.SAVED_CAMPAIGN_FIELDS[field]:
 			return false
+	if state.has("rival_economies"):
+		for faction in state.rival_economies:
+			var budget = state.rival_economies[faction]
+			if not valid_rival(game,faction) or not budget is Dictionary:
+				return false
+			for key in ["credits","materials"]:
+				var value = budget.get(key)
+				if not value is int or value < 0 or value > (500 if key == "credits" else 100):
+					return false
 	if state.has("claimed_objectives"):
 		var allowed = []
 		for objective in game.OBJECTIVES:

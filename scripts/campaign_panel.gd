@@ -258,6 +258,9 @@ func refresh():
 		if rank <= 5 or int(row.nation) == game.nation:
 			ranking.append("%d. %s · %d controlled · %d development" % [rank, game.world.nations[row.nation].n, row.sectors, row.development])
 		rank += 1
+	var rival_budget = game.rival_economies.get(trade_partner(),{})
+	if not rival_budget.is_empty():
+		relationship_status.text += "\nPartner economy: %d credits · %d materials" % [rival_budget.credits,rival_budget.materials]
 	standings_label.text = "\n".join(ranking)
 	var dispatch = PackedStringArray(["Recent events"])
 	for event in game.events.slice(0, 8):

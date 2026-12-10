@@ -47,6 +47,8 @@ func _initialize():
 	print("PASS: rival frontier prioritization")
 	verify_rival_economy()
 	print("PASS: independent rival development budgets")
+	verify_rival_reinforcement()
+	print("PASS: budgeted rival reinforcements")
 	quit()
 
 func verify_campaign_loop():
@@ -306,3 +308,22 @@ func verify_rival_economy():
 	assert(Saves.restore_campaign(restored,path))
 	assert(restored.rival_economies == game.rival_economies)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func verify_rival_reinforcement():
+	var world = {"nations":[{"n":"Aurora"},{"n":"Boreal"}],"sectors":[
+		{"id":0,"n":"Capital","nation":0,"capital":true,"adj":[1]},
+		{"id":1,"n":"Rival","nation":1,"capital":true,"adj":[0]}]}
+	var game = Campaign.new(world,0)
+	game.rival_economies[1] = {"credits":8,"materials":1}
+	assert(game.Conflict.reinforce_rival(game,1,1) == 5)
+	assert(game.rival_economies[1] == {"credits":0,"materials":0})
+	assert(game.Conflict.reinforce_rival(game,1,1) == 5)
+	game.rival_economies[1] = {"credits":20,"materials":3}
+	game.rival_guard[1] = 12
+	assert(game.Conflict.reinforce_rival(game,1,1) == 12)
+	assert(game.rival_economies[1].credits == 20)
+	assert(not game.Conflict.can_reinforce(game,1,0))
+	game.rival_economies[1] = {"credits":10,"materials":1}
+	game.Conflict.develop_rival(game,1,[1],true)
+	assert(game.rival_economies[1].credits == 15)
+	assert(game.rival_economies[1].materials == 2)

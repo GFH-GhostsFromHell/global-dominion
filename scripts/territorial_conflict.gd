@@ -103,7 +103,7 @@ static func run_rivals(game):
 			nations[faction] = []
 		nations[faction].append(sector)
 	for faction in nations:
-		develop_rival(game,int(faction),nations[faction])
+		develop_rival(game,int(faction),nations[faction],game.wars.has(faction))
 		if not game.wars.has(faction):
 			continue
 		var candidates: Array = []
@@ -117,8 +117,7 @@ static func run_rivals(game):
 		var pair = choose_frontier(game, candidates, int(faction))
 		var source = int(pair[0])
 		var target = int(pair[1])
-		var guard = mini(12, rival_strength(game, source) + 1)
-		game.rival_guard[source] = guard
+		var guard = reinforce_rival(game, int(faction), source)
 		var defense = player_strength(game, target) + (2 if game.world.sectors[target].capital else 0)
 		if (game.day + int(faction)) % 3 != 0 or guard < defense + 3:
 			continue
@@ -161,7 +160,9 @@ static func choose_frontier(game, candidates: Array, faction: int) -> Array:
 		var source = int(pair[0])
 		var target = int(pair[1])
 		var defense = player_strength(game,target) + (2 if game.world.sectors[target].capital else 0)
-		var guard = mini(12,rival_strength(game,source)+1)
+		var guard = rival_strength(game,source)
+		if can_reinforce(game,faction,source):
+			guard += 1
 		var value = 0.0
 		for kind in game.buildings.get(str(target),{}):
 			value += game.output_level(target,kind)
@@ -179,7 +180,7 @@ static func choose_frontier(game, candidates: Array, faction: int) -> Array:
 
 # Each rival earns and spends its own credits and materials. One regional investment
 # per day keeps development bounded even on very large maps.
-static func develop_rival(game, faction: int, sectors: Array):
+static func develop_rival(game, faction: int, sectors: Array, wartime: bool = false):
 	var budget: Dictionary = game.rival_economies.get(faction, {"credits":40,"materials":8})
 	var farms = 0.0
 	var factories = 0.0
@@ -194,7 +195,7 @@ static func develop_rival(game, faction: int, sectors: Array):
 	budget.credits = mini(500,int(budget.credits)+4+mini(20,sectors.size())+int(factories*efficiency))
 	budget.materials = mini(100,int(budget.materials)+1+int(factories*efficiency))
 	game.rival_economies[faction] = budget
-	if budget.credits < 15 or budget.materials < 2:
+	if budget.credits < (23 if wartime else 15) or budget.materials < (3 if wartime else 2):
 		return
 	var priority = ["Factory","Farm","Power station","Settlement","Road"]
 	if farms*4.0 < settlements+1.0:
@@ -217,3 +218,18 @@ static func develop_rival(game, faction: int, sectors: Array):
 		budget.credits -= 15
 		budget.materials -= 2
 		return
+
+# Reinforcements consume national resources; reserve one purchase before wartime construction.
+static func can_reinforce(game, faction: int, sector: int) -> bool:
+	var budget: Dictionary = game.rival_economies.get(faction, {})
+	return controller(game,sector) == faction and rival_strength(game,sector) < 12 and int(budget.get("credits",0)) >= 8 and int(budget.get("materials",0)) >= 1
+
+static func reinforce_rival(game, faction: int, sector: int) -> int:
+	var guard = rival_strength(game,sector)
+	if not can_reinforce(game,faction,sector):
+		return guard
+	var budget: Dictionary = game.rival_economies[faction]
+	budget.credits -= 8
+	budget.materials -= 1
+	game.rival_guard[sector] = guard + 1
+	return guard + 1
